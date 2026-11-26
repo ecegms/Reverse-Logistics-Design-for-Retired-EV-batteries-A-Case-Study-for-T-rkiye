@@ -1155,6 +1155,7 @@ class _LineerModelKurucu:
         self.lb: List[float] = []
         self.ub: List[float] = []
         self.binary: List[bool] = []
+        self.integer: List[bool] = []
         self.obj: List[float] = []  # Maksimizasyon katsayısı
         self._satir_idx: List[int] = []
         self._sutun_idx: List[int] = []
@@ -1169,6 +1170,7 @@ class _LineerModelKurucu:
         lb: float = 0.0,
         ub: float = float("inf"),
         binary: bool = False,
+        integer: bool = False,
         obj: float = 0.0,
     ) -> int:
         idx = len(self.adlar)
@@ -1176,6 +1178,7 @@ class _LineerModelKurucu:
         self.lb.append(0.0 if binary else float(lb))
         self.ub.append(1.0 if binary else float(ub))
         self.binary.append(bool(binary))
+        self.integer.append(bool(integer or binary))
         self.obj.append(float(obj))
         return idx
 
@@ -1213,7 +1216,7 @@ class _LineerModelKurucu:
 
         # Maksimizasyon -> -obj minimizasyonu
         c = -np.asarray(self.obj, dtype=float)
-        integrality = np.asarray([1 if b else 0 for b in self.binary], dtype=int)
+        integrality = np.asarray([1 if i else 0 for i in self.integer], dtype=int)
         bounds = Bounds(
             lb=np.asarray(self.lb, dtype=float),
             ub=np.asarray(self.ub, dtype=float),
@@ -1256,7 +1259,7 @@ class _LineerModelKurucu:
             ad = self.adlar[idx]
             lb_v = None if math.isinf(self.lb[idx]) else self.lb[idx]
             ub_v = None if math.isinf(self.ub[idx]) else self.ub[idx]
-            cat_v = "Integer" if self.binary[idx] else "Continuous"
+            cat_v = "Integer" if self.integer[idx] else "Continuous"
             if hasattr(model, "add_variable"):
                 v = model.add_variable(ad, lowBound=lb_v, upBound=ub_v, cat=cat_v)
             else:
@@ -1542,50 +1545,50 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         for j in J:
             sigma[(i, j, b, t)] = kurucu.degisken_ekle(f"sigma_{i}_{j}_{b}_{t}", binary=True, obj=0.0)
             maliyet_z = CJ[b][t] + CT1[b][t] * d_ij[(i, j)]
-            Z[(i, j, b, t)] = kurucu.degisken_ekle(f"Z_{i}_{j}_{b}_{t}", lb=0.0, obj=-maliyet_z)
+            Z[(i, j, b, t)] = kurucu.degisken_ekle(f"Z_{i}_{j}_{b}_{t}", lb=0.0, integer=True, obj=-maliyet_z)
 
     # 3. Tesisler arası akışlar ve üretim değişkenleri
     W1 = {
         (j, k, b, t): kurucu.degisken_ekle(
-            f"W1_{j}_{k}_{b}_{t}", lb=0.0, obj=-(CT1[b][t] * d_jk[(j, k)])
+            f"W1_{j}_{k}_{b}_{t}", lb=0.0, integer=True, obj=-(CT1[b][t] * d_jk[(j, k)])
         )
         for j in J for k in K for b in range(2) for t in T
     }
     beta = {
-        (k, b, t): kurucu.degisken_ekle(f"beta_{k}_{b}_{t}", lb=0.0, obj=-CK[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"beta_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CK[b][t])
         for k in K for b in range(2) for t in T
     }
     W2 = {
         (k, l, b, t): kurucu.degisken_ekle(
-            f"W2_{k}_{l}_{b}_{t}", lb=0.0, obj=-(CT2[b][t] * d_kl[(k, l)])
+            f"W2_{k}_{l}_{b}_{t}", lb=0.0, integer=True, obj=-(CT2[b][t] * d_kl[(k, l)])
         )
         for k in K for l in L for b in range(2) for t in T
     }
     W3 = {
         (k, m, b, t): kurucu.degisken_ekle(
-            f"W3_{k}_{m}_{b}_{t}", lb=0.0, obj=-(CT2[b][t] * d_km[(k, m)])
+            f"W3_{k}_{m}_{b}_{t}", lb=0.0, integer=True, obj=-(CT2[b][t] * d_km[(k, m)])
         )
         for k in K for m in M for b in range(2) for t in T
     }
     W4 = {
-        (k, b, t): kurucu.degisken_ekle(f"W4_{k}_{b}_{t}", lb=0.0, obj=-CB[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"W4_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CB[b][t])
         for k in K for b in range(2) for t in T
     }
     Wrep = {
-        (l, b, t): kurucu.degisken_ekle(f"Wrep_{l}_{b}_{t}", lb=0.0, obj=-CL1[b][t])
+        (l, b, t): kurucu.degisken_ekle(f"Wrep_{l}_{b}_{t}", lb=0.0, integer=True, obj=-CL1[b][t])
         for l in L for b in range(2) for t in T
     }
     Wrem = {
-        (l, b, t): kurucu.degisken_ekle(f"Wrem_{l}_{b}_{t}", lb=0.0, obj=-CL2[b][t])
+        (l, b, t): kurucu.degisken_ekle(f"Wrem_{l}_{b}_{t}", lb=0.0, integer=True, obj=-CL2[b][t])
         for l in L for b in range(2) for t in T
     }
     Wreu = {
-        (l, b, t): kurucu.degisken_ekle(f"Wreu_{l}_{b}_{t}", lb=0.0, obj=-CL3[b][t])
+        (l, b, t): kurucu.degisken_ekle(f"Wreu_{l}_{b}_{t}", lb=0.0, integer=True, obj=-CL3[b][t])
         for l in L for b in range(2) for t in T
     }
     V = {
         (l, s, b, t): kurucu.degisken_ekle(
-            f"V_{l}_{s}_{b}_{t}", lb=0.0, obj=(P[s][b][t] - CT2[b][t] * d_ls[(l, s)])
+            f"V_{l}_{s}_{b}_{t}", lb=0.0, integer=True, obj=(P[s][b][t] - CT2[b][t] * d_ls[(l, s)])
         )
         for l in L for s in S for b in range(2) for t in T
     }
@@ -1604,19 +1607,19 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
 
     # 4. Dönemler arası stok değişkenleri (I1..I4)
     I1 = {
-        (j, b, t): kurucu.degisken_ekle(f"I1_{j}_{b}_{t}", lb=0.0, obj=-CS1[b][t])
+        (j, b, t): kurucu.degisken_ekle(f"I1_{j}_{b}_{t}", lb=0.0, integer=True, obj=-CS1[b][t])
         for j in J for b in range(2) for t in T
     }
     I2 = {
-        (k, b, t): kurucu.degisken_ekle(f"I2_{k}_{b}_{t}", lb=0.0, obj=-CS1[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"I2_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CS1[b][t])
         for k in K for b in range(2) for t in T
     }
     I3 = {
-        (k, b, t): kurucu.degisken_ekle(f"I3_{k}_{b}_{t}", lb=0.0, obj=-CS2[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"I3_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CS2[b][t])
         for k in K for b in range(2) for t in T
     }
     I4 = {
-        (l, b, t): kurucu.degisken_ekle(f"I4_{l}_{b}_{t}", lb=0.0, obj=-CS2[b][t])
+        (l, b, t): kurucu.degisken_ekle(f"I4_{l}_{b}_{t}", lb=0.0, integer=True, obj=-CS2[b][t])
         for l in L for b in range(2) for t in T
     }
 
@@ -1637,16 +1640,16 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         kurucu.kisit_ekle([(x3[(l, t)], 1.0) for l in L], ub=1.0)
         kurucu.kisit_ekle([(x4[(m, t)], 1.0) for m in M], ub=1.0)
 
-    # K3: İl atamaları ve toplanan batarya miktarı (Z == DE * Gama * sigma)
+    # K3: İl atamaları ve toplanan batarya miktarı (yukarı yuvarlama ve bölünebilir atama)
     aktif_j_map: Dict[Tuple[str, int, int], List[str]] = {}
     for i, b, t in aktif_ibt:
-        talep_mik = DE[(i, b, t)] * Gama[b][t]
-        kurucu.kisit_ekle([(sigma[(i, j, b, t)], 1.0) for j in J], lb=1.0, ub=1.0)
+        talep_mik = float(math.ceil(DE[(i, b, t)] * Gama[b][t]))
+        kurucu.kisit_ekle([(sigma[(i, j, b, t)], 1.0) for j in J], lb=1.0)
+        kurucu.kisit_ekle([(Z[(i, j, b, t)], 1.0) for j in J], lb=talep_mik, ub=talep_mik)
         for j in J:
             kurucu.kisit_ekle([(sigma[(i, j, b, t)], 1.0), (x1[(j, t)], -1.0)], ub=0.0)
             kurucu.kisit_ekle(
                 [(Z[(i, j, b, t)], 1.0), (sigma[(i, j, b, t)], -talep_mik)],
-                lb=0.0,
                 ub=0.0,
             )
             aktif_j_map.setdefault((j, b, t), []).append(i)
@@ -1732,26 +1735,34 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     t_r2.append((I3[(k, b, t - 1)], -R2[b]))
                     kurucu.kisit_ekle(t_r2, ub=0.0)
 
-                # W4 >= R3 * avail (bertaraf maliyetli olduğu için optimalde tam R3*avail)
+                # W4 <= R3 * avail (bertaraf üst sınırı)
                 t_r3 = [(W4[(k, b, t)], 1.0), (beta[(k, b, t)], -R3[b] * H[b])]
                 if t == 0:
-                    kurucu.kisit_ekle(t_r3, lb=R3[b] * I3_0[(k, b)])
+                    kurucu.kisit_ekle(t_r3, ub=R3[b] * I3_0[(k, b)])
                 else:
                     t_r3.append((I3[(k, b, t - 1)], -R3[b]))
-                    kurucu.kisit_ekle(t_r3, lb=0.0)
+                    kurucu.kisit_ekle(t_r3, ub=0.0)
 
     # K6: İkinci Ömür merkezi (L) alt işlemler (Wrep, Wrem, Wreu), ağırlık (theta, kg), kapasite ve stok (I4)
     for l in L:
         for t in T:
             for b in range(2):
-                # Wrep, Wrem, Wreu == R21/R22/R23 * sum_k W2
+                # Toplam hücre korunumu: Wrep + Wrem + Wreu == sum_k W2
+                terim_korunum = [
+                    (Wrep[(l, b, t)], 1.0),
+                    (Wrem[(l, b, t)], 1.0),
+                    (Wreu[(l, b, t)], 1.0),
+                ] + [(W2[(k, l, b, t)], -1.0) for k in K]
+                kurucu.kisit_ekle(terim_korunum, lb=0.0, ub=0.0)
+
+                # Oran kısıtları (±1 hücre yuvarlama toleransı)
                 for var_alt, oran in [
                     (Wrep[(l, b, t)], R21[b]),
                     (Wrem[(l, b, t)], R22[b]),
                     (Wreu[(l, b, t)], R23[b]),
                 ]:
                     terim_alt = [(var_alt, 1.0)] + [(W2[(k, l, b, t)], -oran) for k in K]
-                    kurucu.kisit_ekle(terim_alt, lb=0.0, ub=0.0)
+                    kurucu.kisit_ekle(terim_alt, lb=-1.0, ub=1.0)
 
                 # theta[l,b,t] == G[b] * sum_k W2[k,l,b,t] (kg)
                 terim_th = [(theta[(l, b, t)], 1.0)] + [(W2[(k, l, b, t)], -G[b]) for k in K]
