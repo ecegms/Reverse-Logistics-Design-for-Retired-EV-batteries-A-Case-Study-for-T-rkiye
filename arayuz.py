@@ -1,7 +1,9 @@
 import hashlib
 import hmac
+import math
 import secrets
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,8 +16,16 @@ import matplotlib.pyplot as plt
 import pulp
 import importlib
 import veri_hesaplama as _veri_hesaplama
-if not hasattr(_veri_hesaplama, "milp_5_donem_coz"):
+_vh_dosya = getattr(_veri_hesaplama, "__file__", None)
+_vh_mtime = Path(_vh_dosya).stat().st_mtime if _vh_dosya and Path(_vh_dosya).exists() else None
+_onceki_vh_mtime = getattr(_veri_hesaplama, "_YUKLENEN_MTIME", None)
+if (
+    not hasattr(_veri_hesaplama, "milp_5_donem_coz")
+    or not getattr(_veri_hesaplama, "_MILP_CPU_TIME_DESTEKLI", False)
+    or (_onceki_vh_mtime is not None and _vh_mtime is not None and _onceki_vh_mtime != _vh_mtime)
+):
     _veri_hesaplama = importlib.reload(_veri_hesaplama)
+_veri_hesaplama._YUKLENEN_MTIME = _vh_mtime
 from veri_hesaplama import (
     IL_KOORDINATLARI,
     dinamik_kmeans_ve_dirsek,
@@ -1294,13 +1304,40 @@ def show_module1():
 # ==========================================
 # 5. MODÜL 2: MILP OPTİMİZASYON VE SENARYO ANALİZİ
 # ==========================================
+def _sayisal_cpu_suresi(res_dict):
+    """Sonuç sözlüğündeki cpu_suresi_sn değerini geçerli bir float saniye olarak döndürür."""
+    if not isinstance(res_dict, dict):
+        return None
+    raw = res_dict.get("cpu_suresi_sn")
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+        return max(0.0, val) if math.isfinite(val) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def solve_milp_model(params):
     """
     Tezdeki 5 dönemli (t = 1..5), stoklu (I1..I4) ve kâr maksimizasyonlu tam
     MILP modelini SciPy HiGHS / PuLP uyumlu altyapı ile çözer; hem 5 yıllık
     genel özeti hem dönem bazlı (`donemler[1..5]`) çıktıları döndürür.
     """
-    return milp_5_donem_coz(params)
+    t0 = time.perf_counter()
+    sonuc = milp_5_donem_coz(params)
+    gecen_sn = round(max(0.0, float(time.perf_counter() - t0)), 4)
+    if isinstance(sonuc, dict):
+        if _sayisal_cpu_suresi(sonuc) is None:
+            sonuc["cpu_suresi_sn"] = gecen_sn
+        if sonuc.get("max_cpu_time") is None and isinstance(params, dict):
+            raw_lim = params.get("max_cpu_time", params.get("time_limit"))
+            if raw_lim is not None:
+                try:
+                    sonuc["max_cpu_time"] = max(1.0, float(raw_lim))
+                except (TypeError, ValueError):
+                    pass
+    return sonuc
 
 def _quadratic_bezier_yay(p1, p2, egrilik=0.18, adim=18):
     lat1, lon1 = float(p1[0]), float(p1[1])
@@ -2125,12 +2162,12 @@ def show_module2():
                         gelir_val = float(sonuc.get('toplam_gelir', 0.0))
                         maliyet_val = float(sonuc.get('toplam_maliyet', 0.0))
                         gap_kayit = sonuc.get('optimality_gap_yuzde')
-                        cpu_kayit = sonuc.get('cpu_suresi_sn')
+                        cpu_kayit = _sayisal_cpu_suresi(sonuc)
                         st.session_state.senaryo_gecmisi.append({
                             "Senaryo": senaryo_adi,
                             "Durum": sonuc.get('durum', 'Optimal'),
                             "Optimality Gap (%)": f"%{float(gap_kayit):.2f}" if gap_kayit is not None else "-",
-                            "CPU Süresi (sn)": round(float(cpu_kayit), 2) if cpu_kayit is not None else "-",
+                            "CPU Süresi (sn)": f"{cpu_kayit:.2f} sn" if cpu_kayit is not None else "0.00 sn",
                             "Toplam Gelir ($)": round(gelir_val, 2),
                             "Toplam Maliyet ($)": round(maliyet_val, 2),
                             "Toplam Net Kâr ($)": round(net_kar_val, 2),
@@ -2149,12 +2186,12 @@ def show_module2():
         sure_doldu = bool(res.get('sure_doldu', False))
         durum_metin = str(res.get('durum', 'Bilinmiyor'))
         gap_yuzde = res.get('optimality_gap_yuzde')
-        cpu_suresi_sn = res.get('cpu_suresi_sn')
+        cpu_suresi_sn = _sayisal_cpu_suresi(res)
         max_cpu_val = res.get('max_cpu_time')
         uyari_mesaji = res.get('uyari_mesaji')
 
         if not uygun_cozum_bulundu:
-            cpu_bilgi = f" Gerçekleşen CPU Süresi: **{float(cpu_suresi_sn):.2f} sn**" if cpu_suresi_sn is not None else ""
+            cpu_bilgi = f" Gerçekleşen CPU Süresi: **{cpu_suresi_sn:.2f} sn**" if cpu_suresi_sn is not None else ""
             if sure_doldu:
                 st.warning(
                     uyari_mesaji
@@ -2175,8 +2212,12 @@ def show_module2():
             donemler_sozluk = res.get('donemler', {})
 
             gap_gosterim = f"%{float(gap_yuzde):.2f}" if gap_yuzde is not None else "Hesaplanamadı"
-            cpu_gosterim = f"{float(cpu_suresi_sn):.2f} sn" if cpu_suresi_sn is not None else "-"
-            limit_ek = f"Limit: {float(max_cpu_val):.0f} sn" if max_cpu_val is not None else None
+            cpu_gosterim = f"{cpu_suresi_sn:.2f} sn" if cpu_suresi_sn is not None else "-"
+            limit_ek = (
+                f"Limit: {float(max_cpu_val):.0f} sn"
+                if max_cpu_val is not None
+                else ("Süre için modeli tekrar çalıştırın" if cpu_suresi_sn is None else None)
+            )
 
             if sure_doldu:
                 st.warning(

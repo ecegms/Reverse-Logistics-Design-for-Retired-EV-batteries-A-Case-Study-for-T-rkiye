@@ -756,6 +756,7 @@ def tum_zinciri_calistir(
 # ==========================================
 # 4. TEZ UYUMLU 5 DÖNEMLİ, STOKLU VE KÂR MAKSİMİZASYONLU MILP MODELİ
 # ==========================================
+_MILP_CPU_TIME_DESTEKLI: bool = True
 TEZ_DONEMLER: List[int] = [0, 1, 2, 3, 4]
 TEZ_BATARYA_TIPLERI: List[str] = ["Binek", "Agir_Vasita"]
 TEZ_HAMMADDELER: List[str] = [
@@ -1306,7 +1307,7 @@ class _LineerModelKurucu:
             constraints=constraints,
             options={"time_limit": eff_limit, "mip_rel_gap": float(mip_rel_gap)},
         )
-        cpu_suresi = round(max(0.0, time.perf_counter() - baslangic), 3)
+        cpu_suresi = round(max(0.0, float(time.perf_counter() - baslangic)), 4)
 
         # Optimality gap yüzdesi (%)
         gap_yuzde: Optional[float] = None
@@ -1474,7 +1475,7 @@ class _LineerModelKurucu:
 
             baslangic = time.perf_counter()
             status = model.solve(cozucu)
-            cpu_suresi = round(max(0.0, time.perf_counter() - baslangic), 3)
+            cpu_suresi = round(max(0.0, float(time.perf_counter() - baslangic)), 4)
 
             if log_path and os.path.exists(log_path):
                 with open(log_path, "r", encoding="utf-8", errors="ignore") as f_log:
@@ -1668,6 +1669,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
       ayrıntılar (`donemler[1]..donemler[5]`), hem de mevcut Modül 2 ekranıyla
       uyumlu üst düzey anahtarları içerir.
     """
+    fonk_baslangic = time.perf_counter()
     tez = tez_milp_parametrelerini_yukle(params.get("excel_yolu"))
 
     T = list(TEZ_DONEMLER)
@@ -1706,7 +1708,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
             "uygun_cozum_bulundu": False,
             "sure_doldu": False,
             "max_cpu_time": max_cpu_time,
-            "cpu_suresi_sn": 0.0,
+            "cpu_suresi_sn": round(max(0.0, float(time.perf_counter() - fonk_baslangic)), 4),
             "optimality_gap_yuzde": None,
             "uyari_mesaji": "Aday tesis kümeleri (J, K, L, M) veya talep verisi boş olduğu için model çözülemedi.",
             "cozucu": "Yok",
@@ -2111,6 +2113,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     tercih = str(params.get("cozucu", "auto")).lower()
     time_limit = max_cpu_time
     cozucu_adi = ""
+    cozum_baslangic = time.perf_counter()
 
     if tercih == "pulp":
         try:
@@ -2127,12 +2130,22 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
             cozum_bilgi = kurucu.coz_pulp(time_limit=time_limit)
             cozucu_adi = "PuLP CBC (Yedek)"
 
+    olculen_cozum_suresi = max(0.0, float(time.perf_counter() - cozum_baslangic))
     durum = str(cozum_bilgi.get("durum", "Hata"))
     uygun_cozum_bulundu = bool(cozum_bilgi.get("uygun_cozum_bulundu", False))
     sure_doldu = bool(cozum_bilgi.get("sure_doldu", False))
     x_vec: Optional[np.ndarray] = cozum_bilgi.get("x_vec")
     optimality_gap_yuzde: Optional[float] = cozum_bilgi.get("optimality_gap_yuzde")
-    cpu_suresi_sn: float = float(cozum_bilgi.get("cpu_suresi_sn", 0.0) or 0.0)
+    raw_cpu_suresi = cozum_bilgi.get("cpu_suresi_sn")
+    try:
+        cpu_suresi_sn = (
+            float(raw_cpu_suresi)
+            if raw_cpu_suresi is not None and math.isfinite(float(raw_cpu_suresi))
+            else olculen_cozum_suresi
+        )
+    except (TypeError, ValueError):
+        cpu_suresi_sn = olculen_cozum_suresi
+    cpu_suresi_sn = round(max(0.0, cpu_suresi_sn), 4)
     uyari_mesaji: Optional[str] = cozum_bilgi.get("uyari_mesaji")
 
     if not uygun_cozum_bulundu or x_vec is None:
@@ -2141,7 +2154,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
             "uygun_cozum_bulundu": False,
             "sure_doldu": sure_doldu,
             "max_cpu_time": max_cpu_time,
-            "cpu_suresi_sn": round(cpu_suresi_sn, 3),
+            "cpu_suresi_sn": cpu_suresi_sn,
             "optimality_gap_yuzde": optimality_gap_yuzde,
             "uyari_mesaji": uyari_mesaji,
             "cozucu": cozucu_adi,
@@ -2557,7 +2570,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         "uygun_cozum_bulundu": True,
         "sure_doldu": sure_doldu,
         "max_cpu_time": max_cpu_time,
-        "cpu_suresi_sn": round(cpu_suresi_sn, 3),
+        "cpu_suresi_sn": cpu_suresi_sn,
         "optimality_gap_yuzde": optimality_gap_yuzde,
         "uyari_mesaji": uyari_mesaji,
         "cozucu": cozucu_adi,
