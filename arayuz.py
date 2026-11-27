@@ -1721,6 +1721,231 @@ def _grafik_stoklar_i(i1_rows, i2_rows, i3_rows, i4_rows, t_no):
     plt.close(fig)
 
 
+_STOK_TURU_TANIMLARI = (
+    ("I1", "Toplama Merkezi (j)", "I1 — Toplama (Batarya)", "Stok (Adet)", "Adet", "#1E3A8A"),
+    ("I2", "İşleme Merkezi (k)", "I2 — İşleme (Batarya)", "Stok (Adet)", "Adet", "#2B6CB0"),
+    ("I3", "İşleme Merkezi (k)", "I3 — İşleme (Hücre)", "Stok (Hücre)", "Hücre", "#3B82C4"),
+    ("I4", "İkinci Ömür Merkezi (l)", "I4 — İkinci Ömür (Hücre)", "Stok (Hücre)", "Hücre", "#0F766E"),
+)
+
+
+def _stok_kayitlarini_birlestir(dv, t_no=None):
+    """Tek bir döneme ait I1..I4 stok kayıtlarını merkez ve stok türü bazlı standart listeye dönüştürür."""
+    birlesik = []
+    if not isinstance(dv, dict):
+        return birlesik
+
+    for stok_kodu, merkez_kol, stok_etiket, miktar_kol, birim, _ in _STOK_TURU_TANIMLARI:
+        for r in (dv.get(stok_kodu) or []):
+            try:
+                merkez = il_adini_normalize_et(r.get(merkez_kol, ""))
+                miktar = float(r.get(miktar_kol, 0.0) or 0.0)
+                if not merkez or miktar <= 0.0:
+                    continue
+                bat_ham = str(r.get("Batarya Tipi (b)", "") or "")
+                bat_etiket = (
+                    "Binek"
+                    if bat_ham == "Binek"
+                    else ("Ağır Vasıta" if bat_ham == "Agir_Vasita" else (bat_ham or "-"))
+                )
+                donem_val = int(t_no if t_no is not None else (r.get("Dönem", 0) or 0))
+                birlesik.append({
+                    "Dönem": donem_val,
+                    "Merkez (İl)": merkez,
+                    "Stok Kodu": stok_kodu,
+                    "Stok Türü": stok_etiket,
+                    "Batarya Tipi": bat_etiket,
+                    "Birim": birim,
+                    "Stok Miktarı": round(miktar, 2),
+                })
+            except Exception:
+                continue
+    return birlesik
+
+
+def _grafik_stoklar_merkez_bazli(dv, t_no):
+    """Tek dönem için Merkez (İl) + Stok Türü bazlı yüksekten düşüğe sıralı yatay çubuk grafik çizer."""
+    try:
+        kayitlar = _stok_kayitlarini_birlestir(dv, t_no=t_no)
+        if not kayitlar:
+            st.info(f"Dönem {t_no} için dönem sonu stok (I1..I4) bulunmamaktadır.")
+            return
+
+        df_s = pd.DataFrame(kayitlar)
+        grup = (
+            df_s.groupby(["Merkez (İl)", "Stok Kodu", "Stok Türü", "Birim"], as_index=False)["Stok Miktarı"]
+            .sum()
+            .sort_values(["Stok Miktarı", "Merkez (İl)", "Stok Kodu"], ascending=[False, True, True])
+            .reset_index(drop=True)
+        )
+        if grup.empty or float(grup["Stok Miktarı"].sum()) <= 0.0:
+            st.info(f"Dönem {t_no} için dönem sonu stok (I1..I4) bulunmamaktadır.")
+            return
+
+        toplam_satir = len(grup)
+        plot_df = grup.head(15).copy()
+        plot_df = plot_df.iloc[::-1].reset_index(drop=True)
+
+        renk_haritasi = {kod: renk for kod, _, _, _, _, renk in _STOK_TURU_TANIMLARI}
+        etiket_haritasi = {kod: etiket for kod, _, etiket, _, _, _ in _STOK_TURU_TANIMLARI}
+
+        etiketler = [f"{r['Merkez (İl)']} ({r['Stok Kodu']})" for _, r in plot_df.iterrows()]
+        degerler = plot_df["Stok Miktarı"].to_numpy(dtype=float)
+        renkler = [renk_haritasi.get(str(k), "#2B6CB0") for k in plot_df["Stok Kodu"]]
+        birimler = plot_df["Birim"].tolist()
+
+        yukseklik = max(3.4, min(7.2, 0.44 * len(plot_df) + 1.5))
+        fig, ax = plt.subplots(figsize=(6.0, yukseklik), dpi=100)
+        bars = ax.barh(etiketler, degerler, color=renkler, height=0.62)
+
+        max_val = float(np.max(degerler)) if len(degerler) else 1.0
+        for bar, birim in zip(bars, birimler):
+            w = bar.get_width()
+            ax.text(
+                w + (max_val * 0.015 if max_val > 0 else 0.1),
+                bar.get_y() + bar.get_height() / 2.0,
+                f"{w:,.0f} {birim}",
+                va="center",
+                ha="left",
+                fontsize=8,
+                color="#1E293B",
+            )
+
+        mevcut_kodlar = [kod for kod, _, _, _, _, _ in _STOK_TURU_TANIMLARI if kod in set(plot_df["Stok Kodu"])]
+        if mevcut_kodlar:
+            handles = [
+                plt.Rectangle((0, 0), 1, 1, color=renk_haritasi[kod], label=etiket_haritasi[kod])
+                for kod in mevcut_kodlar
+            ]
+            ax.legend(handles=handles, frameon=False, fontsize=7.8, loc="lower right")
+
+        ax.set_xlabel("Dönem Sonu Stok Miktarı", fontsize=9, color="#334155")
+        ax.set_title(f"Dönem {t_no} — Merkez ve Stok Türü Bazlı Stoklar", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
+        ax.set_xlim(0, (max_val * 1.28) if max_val > 0 else 1.0)
+        ax.tick_params(axis="both", labelsize=8.3, colors="#475569")
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(axis="x", linestyle="--", alpha=0.45)
+        fig.tight_layout()
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+
+        if toplam_satir > 15:
+            st.caption(f"Grafikte en yüksek stoka sahip ilk 15 merkez/stok türü gösterilmektedir (toplam {toplam_satir} kayıt tabloda yer almaktadır).")
+    except Exception as e:
+        st.warning(f"Dönem {t_no} merkez bazlı stok grafiği oluşturulurken bir sorun oluştu: {e}")
+
+
+def _render_5_donem_stok_birikimi(donemler_sozluk):
+    """5 Dönem Karşılaştırma sekmesinde Dönem ve Merkez Bazlı Stok Birikimi pivot tablosu ve yığılmış grafiği gösterir."""
+    st.markdown("#### Dönem ve Merkez Bazlı Stok Birikimi (I1..I4)")
+    try:
+        tum_kayitlar = []
+        for t_no in range(1, 6):
+            dv = donemler_sozluk.get(t_no) or donemler_sozluk.get(str(t_no))
+            if dv is not None:
+                tum_kayitlar.extend(_stok_kayitlarini_birlestir(dv, t_no=t_no))
+
+        if not tum_kayitlar:
+            st.info("5 dönem boyunca herhangi bir merkezde dönem sonu stok birikimi (I1..I4) oluşmamıştır.")
+            return
+
+        df_tum = pd.DataFrame(tum_kayitlar)
+        pivot = df_tum.pivot_table(
+            index=["Merkez (İl)", "Stok Kodu", "Stok Türü", "Birim"],
+            columns="Dönem",
+            values="Stok Miktarı",
+            aggfunc="sum",
+            fill_value=0.0,
+        )
+        for t_no in range(1, 6):
+            if t_no not in pivot.columns:
+                pivot[t_no] = 0.0
+        pivot = pivot[[1, 2, 3, 4, 5]].rename(columns={t_no: f"Dönem {t_no}" for t_no in range(1, 6)})
+        donem_kolonlari = [f"Dönem {t_no}" for t_no in range(1, 6)]
+        pivot["5 Dönem Toplamı"] = pivot[donem_kolonlari].sum(axis=1)
+        pivot = pivot[pivot["5 Dönem Toplamı"] > 0.0].reset_index()
+
+        if pivot.empty:
+            st.info("5 dönem boyunca herhangi bir merkezde dönem sonu stok birikimi (I1..I4) oluşmamıştır.")
+            return
+
+        pivot = pivot.sort_values(
+            ["5 Dönem Toplamı", "Merkez (İl)", "Stok Kodu"],
+            ascending=[False, True, True],
+        ).reset_index(drop=True)
+
+        tablo_kolonlari = ["Merkez (İl)", "Stok Türü", "Birim"] + donem_kolonlari + ["5 Dönem Toplamı"]
+        df_pivot_gosterim = pivot[tablo_kolonlari].copy()
+        for col in donem_kolonlari + ["5 Dönem Toplamı"]:
+            df_pivot_gosterim[col] = df_pivot_gosterim[col].round(2)
+
+        st.dataframe(
+            df_pivot_gosterim,
+            use_container_width=True,
+            hide_index=True,
+            height=min(360, 38 + 35 * len(df_pivot_gosterim)),
+        )
+
+        # Yığılmış yatay çubuk grafik (Merkez (İl) × Stok Türü üzerinde Dönem 1..5 yığılımı)
+        toplam_satir = len(pivot)
+        plot_df = pivot.head(15).iloc[::-1].reset_index(drop=True)
+        etiketler = [f"{r['Merkez (İl)']} — {r['Stok Kodu']}" for _, r in plot_df.iterrows()]
+        donem_renkleri = ["#1E3A8A", "#2B6CB0", "#3B82C4", "#60A5FA", "#93C5FD"]
+
+        yukseklik = max(3.6, min(7.6, 0.46 * len(plot_df) + 1.6))
+        fig_stk, ax_stk = plt.subplots(figsize=(8.6, yukseklik), dpi=100)
+        sol_ofset = np.zeros(len(plot_df), dtype=float)
+        for idx_d, d_kol in enumerate(donem_kolonlari):
+            degerler_d = plot_df[d_kol].to_numpy(dtype=float)
+            ax_stk.barh(
+                etiketler,
+                degerler_d,
+                left=sol_ofset,
+                label=d_kol,
+                color=donem_renkleri[idx_d],
+                height=0.62,
+            )
+            sol_ofset += degerler_d
+
+        max_top = float(np.max(sol_ofset)) if len(sol_ofset) else 1.0
+        for y_idx, (toplam_val, birim) in enumerate(zip(sol_ofset, plot_df["Birim"].tolist())):
+            ax_stk.text(
+                toplam_val + (max_top * 0.015 if max_top > 0 else 0.1),
+                y_idx,
+                f"{toplam_val:,.0f} {birim}",
+                va="center",
+                ha="left",
+                fontsize=8.2,
+                color="#1E293B",
+            )
+
+        ax_stk.set_xlabel("5 Dönemlik Toplam Stok Birikimi (Adet / Hücre)", fontsize=9.2, color="#334155")
+        ax_stk.set_title(
+            "Dönem ve Merkez Bazlı Stok Birikimi (Dönem 1–5 Yığılmış)",
+            fontsize=11,
+            fontweight="bold",
+            pad=10,
+            color="#1E293B",
+        )
+        ax_stk.set_xlim(0, (max_top * 1.24) if max_top > 0 else 1.0)
+        ax_stk.tick_params(axis="both", labelsize=8.4, colors="#475569")
+        ax_stk.spines["top"].set_visible(False)
+        ax_stk.spines["right"].set_visible(False)
+        ax_stk.grid(axis="x", linestyle="--", alpha=0.45)
+        ax_stk.legend(frameon=False, fontsize=8.4, ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.14))
+        fig_stk.tight_layout()
+        st.pyplot(fig_stk, use_container_width=True)
+        plt.close(fig_stk)
+
+        not_metni = "Not: I1 ve I2 stokları batarya (Adet), I3 ve I4 stokları hücre (Hücre) cinsindendir."
+        if toplam_satir > 15:
+            not_metni += f" Grafikte en yüksek 5 dönem toplamına sahip ilk 15 satır gösterilmektedir (toplam {toplam_satir} satır tabloda yer almaktadır)."
+        st.caption(not_metni)
+    except Exception as e:
+        st.warning(f"Dönem ve merkez bazlı stok birikimi analizi oluşturulurken bir sorun oluştu: {e}")
+
+
 def _grafik_hammadde_delta(delta_rows, t_no):
     if not delta_rows:
         st.info(f"Dönem {t_no} için hammadde üretimi (δ) grafiği oluşturulacak pozitif veri bulunmamaktadır.")
@@ -1816,7 +2041,18 @@ def show_module2():
     varsayilan_M = list(minimax_adaylar)
 
     st.subheader("1. Senaryo Parametrelerini Yapılandırın (What-If Analizi)")
-    senaryo_adi = st.text_input("Senaryo Adı", value=f"Senaryo {len(st.session_state.senaryo_gecmisi) + 1}")
+    col_sen, col_cpu = st.columns([2.2, 1])
+    with col_sen:
+        senaryo_adi = st.text_input("Senaryo Adı", value=f"Senaryo {len(st.session_state.senaryo_gecmisi) + 1}")
+    with col_cpu:
+        max_cpu_time = st.number_input(
+            "Max CPU Time (sn)",
+            min_value=1,
+            max_value=None,
+            value=60,
+            step=5,
+            help="Çözücü için izin verilen maksimum çalışma süresi (en az 1 sn). Süre dolduğunda o ana kadar bulunan en iyi uygun (feasible) çözüm gösterilir.",
+        )
 
     with st.expander("A. Talep, Geri Toplama ve Batarya Kalite (SoH) Oranları", expanded=True):
         c1, c2, c3, c4, c5 = st.columns(5)
@@ -1865,7 +2101,7 @@ def show_module2():
         if R3 < 0 or not (aday_J and aday_K and aday_L and aday_M):
             st.error("Lütfen R1+R2 <= 100 olduğundan ve her tesis için en az 1 il seçildiğinden emin olun.")
         else:
-            with st.spinner("MILP modeli çözülüyor..."):
+            with st.spinner(f"MILP modeli çözülüyor (Max CPU Time: {int(max_cpu_time)} sn)..."):
                 try:
                     params = {
                         'ev_data': ev_data, 'gamma': gamma, 'binek_payi': binek_payi,
@@ -1876,18 +2112,25 @@ def show_module2():
                         'c1_binek': c1_binek, 'c1_agir': c1_agir, 'c5_bertaraf': c5_bertaraf,
                         'rev_kobalt': rev_kobalt, 'rev_lityum': rev_lityum, 'rev_nikel': rev_nikel,
                         'hucre_bazli_cc': hucre_bazli_cc,
-                        'aday_J': aday_J, 'aday_K': aday_K, 'aday_L': aday_L, 'aday_M': aday_M
+                        'aday_J': aday_J, 'aday_K': aday_K, 'aday_L': aday_L, 'aday_M': aday_M,
+                        'max_cpu_time': int(max_cpu_time),
+                        'time_limit': float(max_cpu_time),
                     }
                     sonuc = solve_milp_model(params)
                     st.session_state.milp_sonuc = sonuc
 
-                    if sonuc.get('durum') == 'Optimal':
+                    uygun_cozum_var = bool(sonuc.get('uygun_cozum_bulundu', sonuc.get('durum') == 'Optimal'))
+                    if uygun_cozum_var:
                         net_kar_val = float(sonuc.get('toplam_net_kar', sonuc.get('amac_degeri', 0.0)))
                         gelir_val = float(sonuc.get('toplam_gelir', 0.0))
                         maliyet_val = float(sonuc.get('toplam_maliyet', 0.0))
+                        gap_kayit = sonuc.get('optimality_gap_yuzde')
+                        cpu_kayit = sonuc.get('cpu_suresi_sn')
                         st.session_state.senaryo_gecmisi.append({
                             "Senaryo": senaryo_adi,
-                            "Durum": sonuc['durum'],
+                            "Durum": sonuc.get('durum', 'Optimal'),
+                            "Optimality Gap (%)": f"%{float(gap_kayit):.2f}" if gap_kayit is not None else "-",
+                            "CPU Süresi (sn)": round(float(cpu_kayit), 2) if cpu_kayit is not None else "-",
                             "Toplam Gelir ($)": round(gelir_val, 2),
                             "Toplam Maliyet ($)": round(maliyet_val, 2),
                             "Toplam Net Kâr ($)": round(net_kar_val, 2),
@@ -1902,11 +2145,44 @@ def show_module2():
     if 'milp_sonuc' in st.session_state and st.session_state.milp_sonuc is not None:
         res = st.session_state.milp_sonuc
         st.divider()
-        if res.get('durum') != 'Optimal':
-            st.error(f"Model uygun çözüm bulamadı! Durum: **{res.get('durum', 'Bilinmiyor')}**.")
+        uygun_cozum_bulundu = bool(res.get('uygun_cozum_bulundu', res.get('durum') == 'Optimal'))
+        sure_doldu = bool(res.get('sure_doldu', False))
+        durum_metin = str(res.get('durum', 'Bilinmiyor'))
+        gap_yuzde = res.get('optimality_gap_yuzde')
+        cpu_suresi_sn = res.get('cpu_suresi_sn')
+        max_cpu_val = res.get('max_cpu_time')
+        uyari_mesaji = res.get('uyari_mesaji')
+
+        if not uygun_cozum_bulundu:
+            cpu_bilgi = f" Gerçekleşen CPU Süresi: **{float(cpu_suresi_sn):.2f} sn**" if cpu_suresi_sn is not None else ""
+            if sure_doldu:
+                st.warning(
+                    uyari_mesaji
+                    or (
+                        f"Maksimum CPU süresi doldu ve uygun (feasible) bir çözüm bulunamadı. "
+                        f"Durum: **{durum_metin}**.{cpu_bilgi} Lütfen Max CPU Time değerini artırıp tekrar deneyin."
+                    )
+                )
+                if uyari_mesaji and cpu_bilgi:
+                    st.caption(f"Durum: {durum_metin} |{cpu_bilgi}")
+            else:
+                st.error(
+                    f"Model uygun çözüm bulamadı! Durum: **{durum_metin}**.{cpu_bilgi}"
+                    + (f" ({uyari_mesaji})" if uyari_mesaji else "")
+                )
         else:
             st.subheader("2. Optimizasyon Sonuçları (5 Dönemli Ağ Tasarımı)")
             donemler_sozluk = res.get('donemler', {})
+
+            gap_gosterim = f"%{float(gap_yuzde):.2f}" if gap_yuzde is not None else "Hesaplanamadı"
+            cpu_gosterim = f"{float(cpu_suresi_sn):.2f} sn" if cpu_suresi_sn is not None else "-"
+            limit_ek = f"Limit: {float(max_cpu_val):.0f} sn" if max_cpu_val is not None else None
+
+            if sure_doldu:
+                st.warning(
+                    (uyari_mesaji or "Maksimum CPU süresi doldu; o ana kadar bulunan en iyi uygun (incumbent) çözüm gösterilmektedir.")
+                    + f" | **Çözüm Durumu:** {durum_metin} | **Optimality Gap:** {gap_gosterim} | **Gerçekleşen CPU Süresi:** {cpu_gosterim}"
+                )
 
             ana_sekmeler = st.tabs([
                 "📊 5 Dönem Karşılaştırma",
@@ -1925,11 +2201,15 @@ def show_module2():
                 toplam_gelir = float(res.get('toplam_gelir', 0.0))
                 toplam_maliyet = float(res.get('toplam_maliyet', 0.0))
 
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("Çözüm Durumu", res.get('durum', 'Optimal'))
-                m2.metric("5 Yıllık Toplam Net Kâr", f"${toplam_net_kar:,.0f}")
-                m3.metric("5 Yıllık Toplam Gelir", f"${toplam_gelir:,.0f}")
-                m4.metric("5 Yıllık Toplam Maliyet", f"${toplam_maliyet:,.0f}")
+                s1, s2, s3 = st.columns(3)
+                s1.metric("Çözüm Durumu", durum_metin)
+                s2.metric("Optimality Gap (%)", gap_gosterim)
+                s3.metric("Gerçekleşen CPU Süresi", cpu_gosterim, delta=limit_ek, delta_color="off")
+
+                m1, m2, m3 = st.columns(3)
+                m1.metric("5 Yıllık Toplam Net Kâr", f"${toplam_net_kar:,.0f}")
+                m2.metric("5 Yıllık Toplam Gelir", f"${toplam_gelir:,.0f}")
+                m3.metric("5 Yıllık Toplam Maliyet", f"${toplam_maliyet:,.0f}")
 
                 karsilastirma_satirlari = []
                 for t_no in range(1, 6):
@@ -2007,6 +2287,8 @@ def show_module2():
                             st.dataframe(df_cost, use_container_width=True, hide_index=True, height=340)
                 else:
                     st.warning("Dönem bazlı karşılaştırma verisi bulunamadı.")
+
+                _render_5_donem_stok_birikimi(donemler_sozluk)
 
                 st.markdown("#### 5 Yıllık Genel Ağ Haritası (Açılan Tüm Tesisler)")
                 _render_opt_tesis_haritasi(
@@ -2115,18 +2397,41 @@ def show_module2():
                             _grafik_pazar_satislari_v(dv.get("V"), t_no)
 
                     with dt5:
-                        col_tbl, col_grf = st.columns([1.2, 1], gap="medium")
+                        col_tbl, col_grf = st.columns([1.25, 1], gap="medium")
                         with col_tbl:
-                            st.markdown("**I1 — Toplama Merkezi Stokları**")
-                            _tablo_veya_bilgi(dv.get("I1"), f"Dönem {t_no} için I1 stoku bulunmamaktadır.")
-                            st.markdown("**I2 — İşleme Merkezi Batarya Stokları**")
-                            _tablo_veya_bilgi(dv.get("I2"), f"Dönem {t_no} için I2 stoku bulunmamaktadır.")
-                            st.markdown("**I3 — İşleme Merkezi Hücre Stokları**")
-                            _tablo_veya_bilgi(dv.get("I3"), f"Dönem {t_no} için I3 stoku bulunmamaktadır.")
-                            st.markdown("**I4 — İkinci Ömür Merkezi Stokları**")
-                            _tablo_veya_bilgi(dv.get("I4"), f"Dönem {t_no} için I4 stoku bulunmamaktadır.")
+                            st.markdown("**Merkez ve Stok Türü Bazlı Birleşik Stok Tablosu (Yüksekten Düşüğe)**")
+                            birlesik_stok_t = _stok_kayitlarini_birlestir(dv, t_no=t_no)
+                            if birlesik_stok_t:
+                                df_stok_birlesik = (
+                                    pd.DataFrame(birlesik_stok_t)[
+                                        ["Merkez (İl)", "Stok Türü", "Batarya Tipi", "Birim", "Stok Miktarı"]
+                                    ]
+                                    .sort_values(
+                                        ["Stok Miktarı", "Merkez (İl)", "Stok Türü"],
+                                        ascending=[False, True, True],
+                                    )
+                                    .reset_index(drop=True)
+                                )
+                                st.dataframe(
+                                    df_stok_birlesik,
+                                    use_container_width=True,
+                                    hide_index=True,
+                                    height=min(360, 38 + 35 * len(df_stok_birlesik)),
+                                )
+                            else:
+                                st.info(f"Dönem {t_no} için dönem sonu stok (I1..I4) bulunmamaktadır.")
+
+                            with st.expander("Aşama Bazlı Detay Stok Tabloları (I1..I4)", expanded=False):
+                                st.markdown("**I1 — Toplama Merkezi Stokları**")
+                                _tablo_veya_bilgi(dv.get("I1"), f"Dönem {t_no} için I1 stoku bulunmamaktadır.")
+                                st.markdown("**I2 — İşleme Merkezi Batarya Stokları**")
+                                _tablo_veya_bilgi(dv.get("I2"), f"Dönem {t_no} için I2 stoku bulunmamaktadır.")
+                                st.markdown("**I3 — İşleme Merkezi Hücre Stokları**")
+                                _tablo_veya_bilgi(dv.get("I3"), f"Dönem {t_no} için I3 stoku bulunmamaktadır.")
+                                st.markdown("**I4 — İkinci Ömür Merkezi Stokları**")
+                                _tablo_veya_bilgi(dv.get("I4"), f"Dönem {t_no} için I4 stoku bulunmamaktadır.")
                         with col_grf:
-                            _grafik_stoklar_i(dv.get("I1"), dv.get("I2"), dv.get("I3"), dv.get("I4"), t_no)
+                            _grafik_stoklar_merkez_bazli(dv, t_no)
 
                     with dt6:
                         col_tbl, col_grf = st.columns([1.2, 1], gap="medium")

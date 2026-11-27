@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from itertools import combinations
 import math
+import os
 from pathlib import Path
+import re
+import tempfile
+import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -1203,14 +1207,74 @@ class _LineerModelKurucu:
         self._kisit_ub.append(float(ub))
         self._kisit_sayisi += 1
 
+    @staticmethod
+    def _cbc_log_cozumle(log_metni: str) -> Dict[str, Any]:
+        """CBC log çıktısından süre dolumu, incumbent varlığı ve optimality gap (%) bilgisini çıkarır."""
+        bilgi: Dict[str, Any] = {
+            "sure_doldu": False,
+            "incumbent_var": False,
+            "optimality_gap_yuzde": None,
+        }
+        if not log_metni:
+            return bilgi
+
+        alt = log_metni.lower()
+        if "stopped on time limit" in alt or "maximum seconds" in alt:
+            bilgi["sure_doldu"] = True
+
+        no_feas = "no feasible solution" in alt or "infeasible" in alt
+        if not no_feas and ("objective value:" in alt or "integer solution of" in alt):
+            bilgi["incumbent_var"] = True
+
+        obj_m = re.search(
+            r"Objective value:\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+            log_metni,
+            flags=re.IGNORECASE,
+        )
+        bound_m = re.search(
+            r"(?:Lower bound|Upper bound|Best possible):\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+            log_metni,
+            flags=re.IGNORECASE,
+        )
+        gap_m = re.search(
+            r"Gap:\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+            log_metni,
+            flags=re.IGNORECASE,
+        )
+
+        if obj_m and bound_m:
+            try:
+                primal_f = float(obj_m.group(1))
+                bound_f = float(bound_m.group(1))
+                if math.isfinite(primal_f) and math.isfinite(bound_f):
+                    denom = max(1e-10, abs(primal_f))
+                    bilgi["optimality_gap_yuzde"] = round(
+                        max(0.0, abs(bound_f - primal_f) / denom) * 100.0, 4
+                    )
+            except (TypeError, ValueError):
+                pass
+        elif gap_m and obj_m:
+            try:
+                abs_gap = abs(float(gap_m.group(1)))
+                primal_f = abs(float(obj_m.group(1)))
+                if math.isfinite(abs_gap) and math.isfinite(primal_f):
+                    bilgi["optimality_gap_yuzde"] = round(
+                        max(0.0, abs_gap / max(1e-10, primal_f)) * 100.0, 4
+                    )
+            except (TypeError, ValueError):
+                pass
+
+        return bilgi
+
     def coz_scipy(
         self,
         time_limit: float = 60.0,
         mip_rel_gap: float = 1e-4,
-    ) -> Tuple[str, Optional[np.ndarray], float]:
+    ) -> Dict[str, Any]:
         from scipy.optimize import Bounds, LinearConstraint, milp
         from scipy.sparse import csc_matrix
 
+        eff_limit = max(1.0, float(time_limit))
         n_var = len(self.adlar)
         n_con = self._kisit_sayisi
 
@@ -1233,25 +1297,133 @@ class _LineerModelKurucu:
             lb=np.asarray(self._kisit_lb, dtype=float),
             ub=np.asarray(self._kisit_ub, dtype=float),
         )
+
+        baslangic = time.perf_counter()
         res = milp(
             c=c,
             integrality=integrality,
             bounds=bounds,
             constraints=constraints,
-            options={"time_limit": float(time_limit), "mip_rel_gap": float(mip_rel_gap)},
+            options={"time_limit": eff_limit, "mip_rel_gap": float(mip_rel_gap)},
         )
-        if res.x is not None and res.status in (0, 1):
-            durum = "Optimal" if res.status == 0 else "Optimal"
-            return durum, np.asarray(res.x, dtype=float), float(-res.fun)
-        if res.status == 2:
-            return "Infeasible", None, 0.0
-        if res.status == 3:
-            return "Unbounded", None, 0.0
-        return f"Hata ({res.message})", None, 0.0
+        cpu_suresi = round(max(0.0, time.perf_counter() - baslangic), 3)
 
-    def coz_pulp(self, time_limit: float = 60.0) -> Tuple[str, Optional[np.ndarray], float]:
+        # Optimality gap yüzdesi (%)
+        gap_yuzde: Optional[float] = None
+        raw_gap = getattr(res, "mip_gap", None)
+        if raw_gap is not None:
+            try:
+                raw_gap_f = float(raw_gap)
+                if math.isfinite(raw_gap_f) and raw_gap_f >= 0.0:
+                    gap_yuzde = round(raw_gap_f * 100.0, 4)
+            except (TypeError, ValueError):
+                gap_yuzde = None
+
+        if gap_yuzde is None and getattr(res, "fun", None) is not None:
+            dual_bound = getattr(res, "mip_dual_bound", None)
+            if dual_bound is not None:
+                try:
+                    primal_f = float(res.fun)
+                    dual_f = float(dual_bound)
+                    if math.isfinite(primal_f) and math.isfinite(dual_f):
+                        denom = max(1e-10, abs(primal_f))
+                        gap_yuzde = round(
+                            max(0.0, abs(dual_f - primal_f) / denom) * 100.0, 4
+                        )
+                except (TypeError, ValueError):
+                    gap_yuzde = None
+
+        x_arr: Optional[np.ndarray] = None
+        if res.x is not None:
+            try:
+                aday_x = np.asarray(res.x, dtype=float)
+                if aday_x.shape == (n_var,) and np.all(np.isfinite(aday_x)):
+                    x_arr = aday_x
+            except Exception:
+                x_arr = None
+
+        if res.status == 0 and x_arr is not None:
+            amac_val = float(-res.fun) if getattr(res, "fun", None) is not None else float(np.dot(self.obj, x_arr))
+            return {
+                "durum": "Optimal",
+                "uygun_cozum_bulundu": True,
+                "sure_doldu": False,
+                "x_vec": x_arr,
+                "amac_degeri": amac_val,
+                "optimality_gap_yuzde": 0.0 if gap_yuzde is None else gap_yuzde,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": None,
+            }
+
+        if res.status == 1:
+            if x_arr is not None:
+                amac_val = float(-res.fun) if getattr(res, "fun", None) is not None else float(np.dot(self.obj, x_arr))
+                return {
+                    "durum": "Süre Limiti (Uygun Çözüm)",
+                    "uygun_cozum_bulundu": True,
+                    "sure_doldu": True,
+                    "x_vec": x_arr,
+                    "amac_degeri": amac_val,
+                    "optimality_gap_yuzde": gap_yuzde,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": (
+                        f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu. "
+                        "O ana kadar bulunan en iyi uygun (incumbent) çözüm gösterilmektedir."
+                    ),
+                }
+            return {
+                "durum": "Süre Limiti (Uygun Çözüm Bulunamadı)",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": True,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": (
+                    f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu ancak bu süre içinde uygun (feasible) "
+                    "bir çözüm bulunamadı. Lütfen Max CPU Time değerini artırıp tekrar deneyin."
+                ),
+            }
+
+        if res.status == 2:
+            return {
+                "durum": "Infeasible",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": False,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": "Verilen kısıtlar ve kapasiteler altında uygun (feasible) çözüm bulunamadı (Infeasible).",
+            }
+
+        if res.status == 3:
+            return {
+                "durum": "Unbounded",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": False,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": "Model amaç fonksiyonu sınırsız (Unbounded).",
+            }
+
+        return {
+            "durum": f"Çözüm Bulunamadı ({res.message})",
+            "uygun_cozum_bulundu": False,
+            "sure_doldu": False,
+            "x_vec": None,
+            "amac_degeri": 0.0,
+            "optimality_gap_yuzde": None,
+            "cpu_suresi_sn": cpu_suresi,
+            "uyari_mesaji": f"Çözücü uygun bir çözüm üretemedi: {res.message}",
+        }
+
+    def coz_pulp(self, time_limit: float = 60.0) -> Dict[str, Any]:
         import pulp
 
+        eff_limit = max(1.0, float(time_limit))
         model = pulp.LpProblem("EV_5_Donem_MILP", pulp.LpMaximize)
         n_var = len(self.adlar)
         pulp_vars = []
@@ -1287,14 +1459,132 @@ class _LineerModelKurucu:
                 if not math.isinf(ub_r):
                     model += expr <= ub_r, f"C_le_{r}"
 
-        cozucu = pulp.PULP_CBC_CMD(msg=False, timeLimit=int(time_limit))
-        status = model.solve(cozucu)
+        log_path: Optional[str] = None
+        log_metni = ""
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".log") as tmp_f:
+                log_path = tmp_f.name
+            if hasattr(pulp, "PULP_CBC_CMD"):
+                try:
+                    cozucu = pulp.PULP_CBC_CMD(msg=False, timeLimit=eff_limit, logPath=log_path)
+                except TypeError:
+                    cozucu = pulp.PULP_CBC_CMD(msg=False, timeLimit=int(math.ceil(eff_limit)))
+            else:
+                cozucu = pulp.getSolver("PULP_CBC_CMD", msg=False, timeLimit=eff_limit, logPath=log_path)
+
+            baslangic = time.perf_counter()
+            status = model.solve(cozucu)
+            cpu_suresi = round(max(0.0, time.perf_counter() - baslangic), 3)
+
+            if log_path and os.path.exists(log_path):
+                with open(log_path, "r", encoding="utf-8", errors="ignore") as f_log:
+                    log_metni = f_log.read()
+        finally:
+            if log_path and os.path.exists(log_path):
+                try:
+                    os.remove(log_path)
+                except OSError:
+                    pass
+
+        log_bilgi = self._cbc_log_cozumle(log_metni)
         durum_str = status.status_str if hasattr(status, "status_str") else pulp.LpStatus.get(status, str(status))
-        if str(durum_str).lower().startswith("optimal"):
-            x_vec = np.array([float(pulp.value(v) or 0.0) for v in pulp_vars], dtype=float)
+        durum_alt = str(durum_str).lower()
+        sol_status = getattr(model, "sol_status", None)
+        sol_optimal = getattr(pulp, "LpSolutionOptimal", 1)
+        sol_feasible = getattr(pulp, "LpSolutionIntegerFeasible", 2)
+
+        ham_degerler = [pulp.value(v) for v in pulp_vars]
+        tum_degerler_var = all(
+            val is not None and math.isfinite(float(val)) for val in ham_degerler
+        )
+        sure_doldu = bool(log_bilgi["sure_doldu"])
+        gap_yuzde = log_bilgi["optimality_gap_yuzde"]
+
+        if durum_alt.startswith("infeasible"):
+            return {
+                "durum": "Infeasible",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": False,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": "Verilen kısıtlar ve kapasiteler altında uygun (feasible) çözüm bulunamadı (Infeasible).",
+            }
+
+        if durum_alt.startswith("unbounded"):
+            return {
+                "durum": "Unbounded",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": False,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": "Model amaç fonksiyonu sınırsız (Unbounded).",
+            }
+
+        if durum_alt.startswith("optimal") and not sure_doldu and tum_degerler_var:
+            x_vec = np.array([float(val) for val in ham_degerler], dtype=float)
             obj_val = float(pulp.value(model.objective) or 0.0)
-            return "Optimal", x_vec, obj_val
-        return str(durum_str), None, 0.0
+            return {
+                "durum": "Optimal",
+                "uygun_cozum_bulundu": True,
+                "sure_doldu": False,
+                "x_vec": x_vec,
+                "amac_degeri": obj_val,
+                "optimality_gap_yuzde": 0.0 if gap_yuzde is None else gap_yuzde,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": None,
+            }
+
+        if sure_doldu or sol_status == sol_feasible:
+            incumbent_gecerli = tum_degerler_var and (
+                sol_status in (sol_optimal, sol_feasible)
+                or log_bilgi["incumbent_var"]
+                or durum_alt.startswith("optimal")
+            )
+            if incumbent_gecerli:
+                x_vec = np.array([float(val) for val in ham_degerler], dtype=float)
+                obj_raw = pulp.value(model.objective)
+                obj_val = float(obj_raw) if obj_raw is not None else float(np.dot(self.obj, x_vec))
+                return {
+                    "durum": "Süre Limiti (Uygun Çözüm)",
+                    "uygun_cozum_bulundu": True,
+                    "sure_doldu": True,
+                    "x_vec": x_vec,
+                    "amac_degeri": obj_val,
+                    "optimality_gap_yuzde": gap_yuzde,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": (
+                        f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu. "
+                        "O ana kadar bulunan en iyi uygun (incumbent) çözüm gösterilmektedir."
+                    ),
+                }
+            return {
+                "durum": "Süre Limiti (Uygun Çözüm Bulunamadı)",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": True,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": (
+                    f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu ancak bu süre içinde uygun (feasible) "
+                    "bir çözüm bulunamadı. Lütfen Max CPU Time değerini artırıp tekrar deneyin."
+                ),
+            }
+
+        return {
+            "durum": str(durum_str),
+            "uygun_cozum_bulundu": False,
+            "sure_doldu": False,
+            "x_vec": None,
+            "amac_degeri": 0.0,
+            "optimality_gap_yuzde": None,
+            "cpu_suresi_sn": cpu_suresi,
+            "uyari_mesaji": f"Model uygun bir çözüm bulamadı (Durum: {durum_str}).",
+        }
 
 
 def _ui_olcek_hesapla(params: Dict[str, Any], anahtar: str) -> float:
@@ -1404,9 +1694,21 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     L = _tekil_iller(params.get("aday_L", []))
     M = _tekil_iller(params.get("aday_M", []))
 
+    raw_max_cpu = params.get("max_cpu_time", params.get("time_limit", 60.0))
+    try:
+        max_cpu_time = max(1.0, float(raw_max_cpu if raw_max_cpu is not None else 60.0))
+    except (TypeError, ValueError):
+        max_cpu_time = 60.0
+
     if not (I and J and K and L and M):
         return {
             "durum": "Infeasible",
+            "uygun_cozum_bulundu": False,
+            "sure_doldu": False,
+            "max_cpu_time": max_cpu_time,
+            "cpu_suresi_sn": 0.0,
+            "optimality_gap_yuzde": None,
+            "uyari_mesaji": "Aday tesis kümeleri (J, K, L, M) veya talep verisi boş olduğu için model çözülemedi.",
             "cozucu": "Yok",
             "amac_degeri": 0.0,
             "toplam_net_kar": 0.0,
@@ -1807,29 +2109,41 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
 
     # --- Çözüm (SciPy HiGHS birincil + PuLP yedek uyumlu altyapı) ---
     tercih = str(params.get("cozucu", "auto")).lower()
-    time_limit = float(params.get("time_limit", 60.0))
-    durum = "Hata"
-    x_vec: Optional[np.ndarray] = None
+    time_limit = max_cpu_time
     cozucu_adi = ""
 
     if tercih == "pulp":
         try:
-            durum, x_vec, _ = kurucu.coz_pulp(time_limit=time_limit)
+            cozum_bilgi = kurucu.coz_pulp(time_limit=time_limit)
             cozucu_adi = "PuLP CBC"
         except Exception:
-            durum, x_vec, _ = kurucu.coz_scipy(time_limit=time_limit)
+            cozum_bilgi = kurucu.coz_scipy(time_limit=time_limit)
             cozucu_adi = "SciPy HiGHS (Yedek)"
     else:
         try:
-            durum, x_vec, _ = kurucu.coz_scipy(time_limit=time_limit)
+            cozum_bilgi = kurucu.coz_scipy(time_limit=time_limit)
             cozucu_adi = "SciPy HiGHS"
         except Exception:
-            durum, x_vec, _ = kurucu.coz_pulp(time_limit=time_limit)
+            cozum_bilgi = kurucu.coz_pulp(time_limit=time_limit)
             cozucu_adi = "PuLP CBC (Yedek)"
 
-    if durum != "Optimal" or x_vec is None:
+    durum = str(cozum_bilgi.get("durum", "Hata"))
+    uygun_cozum_bulundu = bool(cozum_bilgi.get("uygun_cozum_bulundu", False))
+    sure_doldu = bool(cozum_bilgi.get("sure_doldu", False))
+    x_vec: Optional[np.ndarray] = cozum_bilgi.get("x_vec")
+    optimality_gap_yuzde: Optional[float] = cozum_bilgi.get("optimality_gap_yuzde")
+    cpu_suresi_sn: float = float(cozum_bilgi.get("cpu_suresi_sn", 0.0) or 0.0)
+    uyari_mesaji: Optional[str] = cozum_bilgi.get("uyari_mesaji")
+
+    if not uygun_cozum_bulundu or x_vec is None:
         return {
             "durum": durum,
+            "uygun_cozum_bulundu": False,
+            "sure_doldu": sure_doldu,
+            "max_cpu_time": max_cpu_time,
+            "cpu_suresi_sn": round(cpu_suresi_sn, 3),
+            "optimality_gap_yuzde": optimality_gap_yuzde,
+            "uyari_mesaji": uyari_mesaji,
             "cozucu": cozucu_adi,
             "amac_degeri": 0.0,
             "toplam_net_kar": 0.0,
@@ -2239,7 +2553,13 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     return {
-        "durum": "Optimal",
+        "durum": durum,
+        "uygun_cozum_bulundu": True,
+        "sure_doldu": sure_doldu,
+        "max_cpu_time": max_cpu_time,
+        "cpu_suresi_sn": round(cpu_suresi_sn, 3),
+        "optimality_gap_yuzde": optimality_gap_yuzde,
+        "uyari_mesaji": uyari_mesaji,
         "cozucu": cozucu_adi,
         "amac_tipi": "Maksimizasyon (Toplam Net Kâr)",
         "amac_degeri": round(toplam_net_kar, 2),
