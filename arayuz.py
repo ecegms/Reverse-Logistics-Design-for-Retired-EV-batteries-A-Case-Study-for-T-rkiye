@@ -13,6 +13,7 @@ import numpy as np
 import folium
 from streamlit_folium import st_folium
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter
 import pulp
 import importlib
 import veri_hesaplama as _veri_hesaplama
@@ -28,9 +29,11 @@ if (
 _veri_hesaplama._YUKLENEN_MTIME = _vh_mtime
 from veri_hesaplama import (
     IL_KOORDINATLARI,
+    YILLIK_ENFLASYON_ORANLARI,
     dinamik_kmeans_ve_dirsek,
     dinamik_minimax_p_center,
     dinamik_pareto_analizi,
+    enflasyon_carpanlari_hesapla,
     haversine_km,
     il_adini_normalize_et,
     milp_5_donem_coz,
@@ -41,13 +44,47 @@ from veri_hesaplama import (
 # Sayfa ayarları
 st.set_page_config(page_title="EV Batarya Tersine Lojistik KDS", layout="wide")
 
+# Matplotlib genel tipografi ve keskinlik ayarları
+plt.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Segoe UI", "Arial"],
+    "axes.edgecolor": "#CBD5E1",
+    "axes.linewidth": 0.9,
+    "figure.facecolor": "#FFFFFF",
+    "axes.facecolor": "#FFFFFF",
+    "savefig.facecolor": "#FFFFFF",
+    "savefig.dpi": 240,
+})
+
+
+def _para_kisalt(deger, _pos=None):
+    """Grafik eksenleri ve çubuk etiketleri için okunaklı para birimi kısaltması ($1.25M, $450K)."""
+    v = float(deger)
+    isaret = "-" if v < 0 else ""
+    av = abs(v)
+    if av >= 1_000_000:
+        return f"{isaret}${av / 1_000_000:.2f}M"
+    if av >= 1_000:
+        return f"{isaret}${av / 1_000:.0f}K"
+    return f"{isaret}${av:,.0f}"
+
+
+def _sayi_kisalt(deger, _pos=None):
+    v = float(deger)
+    av = abs(v)
+    if av >= 1_000_000:
+        return f"{v / 1_000_000:.2f}M"
+    if av >= 10_000:
+        return f"{v / 1_000:.0f}K"
+    return f"{v:,.0f}"
+
+
 # ==========================================
 # GÖRSEL TASARIM (GLOBAL TEMA CSS)
 # ==========================================
 def apply_global_theme():
     global_css = """
     <style>
-    /* Genel sayfa ve üst çubuk zemini (Açık gri-beyaz kurumsal tema) */
     .stApp,
     [data-testid="stAppViewContainer"] {
         background-color: #F5F7FA !important;
@@ -56,8 +93,6 @@ def apply_global_theme():
     [data-testid="stHeader"] {
         background-color: #F5F7FA !important;
     }
-
-    /* Ana içerik başlık ve etiket kontrastı (sidebar hariç) */
     [data-testid="stMain"] h1,
     [data-testid="stMain"] h2,
     [data-testid="stMain"] h3,
@@ -79,7 +114,6 @@ def apply_global_theme():
         border-color: #E2E8F0 !important;
     }
 
-    /* Birincil (Primary) butonlar: Kurumsal Mavi + Beyaz Yazı */
     div[data-testid="stButton"] > button[kind="primary"],
     div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"],
     div[data-testid="stButton"] > button[data-testid="baseButton-primary"],
@@ -113,7 +147,6 @@ def apply_global_theme():
         box-shadow: 0 4px 12px rgba(36, 91, 147, 0.26) !important;
     }
 
-    /* İkincil (Secondary) butonlar: Beyaz Zemin + Koyu Lacivert/Mavi Çerçeve ve Yazı */
     div[data-testid="stButton"] > button[kind="secondary"],
     div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"],
     div[data-testid="stButton"] > button[data-testid="baseButton-secondary"],
@@ -143,13 +176,7 @@ def apply_global_theme():
         border-color: #1E40AF !important;
         box-shadow: 0 4px 10px rgba(43, 108, 176, 0.15) !important;
     }
-    div[data-testid="stButton"] > button[kind="secondary"]:hover p,
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"]:hover p,
-    div[data-testid="stButton"] > button[data-testid="baseButton-secondary"]:hover p {
-        color: #1E3A8A !important;
-    }
 
-    /* Form giriş kutuları, sayısal alanlar, selectbox ve multiselect */
     div[data-baseweb="input"] > div,
     div[data-baseweb="base-input"],
     div[data-baseweb="select"] > div {
@@ -173,7 +200,6 @@ def apply_global_theme():
         color: #1E293B !important;
         border-color: #E2E8F0 !important;
     }
-    /* Multiselect etiketleri: Kırmızı yerine Kurumsal Mavi */
     span[data-baseweb="tag"] {
         background-color: #2B6CB0 !important;
         color: #FFFFFF !important;
@@ -185,7 +211,6 @@ def apply_global_theme():
         fill: #FFFFFF !important;
     }
 
-    /* Slider bileşenleri: Kurumsal Mavi */
     [data-testid="stSlider"] [role="slider"] {
         background-color: #2B6CB0 !important;
         border: 2px solid #FFFFFF !important;
@@ -196,7 +221,6 @@ def apply_global_theme():
         font-weight: 600 !important;
     }
 
-    /* Dosya yükleme alanı (st.file_uploader) */
     [data-testid="stFileUploaderDropzone"] {
         background-color: #FFFFFF !important;
         border: 1.5px dashed #94A3B8 !important;
@@ -214,11 +238,7 @@ def apply_global_theme():
         border-radius: 8px !important;
         font-weight: 600 !important;
     }
-    [data-testid="stFileUploaderDropzone"] button:hover {
-        background-color: #EBF4FF !important;
-    }
 
-    /* Açılır paneller (st.expander) */
     [data-testid="stExpander"] {
         background-color: #FFFFFF !important;
         border: 1px solid #E2E8F0 !important;
@@ -231,11 +251,7 @@ def apply_global_theme():
         border-radius: 12px !important;
         font-weight: 600 !important;
     }
-    [data-testid="stExpander"] summary:hover {
-        color: #2B6CB0 !important;
-    }
 
-    /* Sekmeler (st.tabs): Kurumsal Mavi aktif vurgu */
     button[data-baseweb="tab"] {
         color: #475569 !important;
         font-weight: 600 !important;
@@ -251,7 +267,6 @@ def apply_global_theme():
         background-color: #E2E8F0 !important;
     }
 
-    /* Metrikler (st.metric) ve Tablolar (st.dataframe) */
     [data-testid="stMetric"] {
         background-color: #FFFFFF !important;
         border: 1px solid #E2E8F0 !important;
@@ -271,51 +286,11 @@ def apply_global_theme():
         border-radius: 10px !important;
         overflow: hidden !important;
     }
-
-    /* Bilgi ve durum kutuları (st.info / st.success / st.warning / st.error) */
-    [data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]),
-    [data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) {
-        background-color: #EBF4FF !important;
-        border: 1px solid #BFDBFE !important;
-        border-radius: 10px !important;
-        color: #1E40AF !important;
-    }
-    [data-testid="stAlertContentInfo"],
-    [data-testid="stAlertContentInfo"] p {
-        color: #1E40AF !important;
-    }
-    [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]),
-    [data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) {
-        background-color: #ECFDF5 !important;
-        border: 1px solid #A7F3D0 !important;
-        border-radius: 10px !important;
-        color: #065F46 !important;
-    }
-    [data-testid="stAlertContentSuccess"],
-    [data-testid="stAlertContentSuccess"] p {
-        color: #065F46 !important;
-    }
-    [data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]),
-    [data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) {
-        background-color: #FFFBEB !important;
-        border: 1px solid #FDE68A !important;
-        border-radius: 10px !important;
-        color: #92400E !important;
-    }
-    [data-testid="stAlertContentWarning"],
-    [data-testid="stAlertContentWarning"] p {
-        color: #92400E !important;
-    }
-    [data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]),
-    [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) {
-        background-color: #FEF2F2 !important;
-        border: 1px solid #FECACA !important;
-        border-radius: 10px !important;
-        color: #991B1B !important;
-    }
-    [data-testid="stAlertContentError"],
-    [data-testid="stAlertContentError"] p {
-        color: #991B1B !important;
+    [data-testid="stImage"] img {
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 12px !important;
+        background-color: #FFFFFF !important;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
     }
     </style>
     """
@@ -764,7 +739,6 @@ def show_dashboard():
         justify-content: center !important;
     }
 
-    /* Modül 1 & Modül 2: 3D Dikey Dikdörtgen Kurumsal Mavi Kartlar */
     div[data-testid="stButton"] > button[kind="primary"],
     div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"],
     div[data-testid="stButton"] > button[data-testid="baseButton-primary"] {
@@ -796,21 +770,6 @@ def show_dashboard():
         box-shadow: 0 20px 34px rgba(21, 67, 96, 0.32), 0 8px 14px rgba(21, 67, 96, 0.18) !important;
     }
 
-    div[data-testid="stButton"] > button[kind="primary"]:active,
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"]:active,
-    div[data-testid="stButton"] > button[data-testid="baseButton-primary"]:active {
-        transform: translateY(3px) !important;
-        border-bottom: 2px solid #154360 !important;
-        box-shadow: 0 4px 10px rgba(21, 67, 96, 0.22) !important;
-    }
-
-    div[data-testid="stButton"] > button[kind="primary"] [data-testid="stMarkdownContainer"],
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"],
-    div[data-testid="stButton"] > button[data-testid="baseButton-primary"] [data-testid="stMarkdownContainer"] {
-        width: 100% !important;
-        text-align: center !important;
-    }
-
     div[data-testid="stButton"] > button[kind="primary"] p,
     div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"] p,
     div[data-testid="stButton"] > button[data-testid="baseButton-primary"] p {
@@ -833,43 +792,6 @@ def show_dashboard():
         letter-spacing: 0.4px !important;
         color: #FFFFFF !important;
         margin-bottom: 18px !important;
-    }
-
-    /* Güvenli Çıkış Yap Butonu */
-    div[data-testid="stButton"] > button[kind="secondary"],
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"],
-    div[data-testid="stButton"] > button[data-testid="baseButton-secondary"] {
-        background-color: #FFFFFF !important;
-        color: #1E293B !important;
-        border: 2px solid #334155 !important;
-        border-radius: 10px !important;
-        font-weight: 600 !important;
-        padding: 0.55rem 1.4rem !important;
-        box-shadow: 0 2px 6px rgba(30, 41, 59, 0.08) !important;
-        transition: all 0.18s ease !important;
-    }
-
-    div[data-testid="stButton"] > button[kind="secondary"] p,
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"] p,
-    div[data-testid="stButton"] > button[data-testid="baseButton-secondary"] p {
-        color: #1E293B !important;
-        font-weight: 600 !important;
-        margin: 0 !important;
-    }
-
-    div[data-testid="stButton"] > button[kind="secondary"]:hover,
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"]:hover,
-    div[data-testid="stButton"] > button[data-testid="baseButton-secondary"]:hover {
-        background-color: #1E293B !important;
-        color: #FFFFFF !important;
-        border-color: #1E293B !important;
-        box-shadow: 0 6px 14px rgba(30, 41, 59, 0.18) !important;
-    }
-
-    div[data-testid="stButton"] > button[kind="secondary"]:hover p,
-    div[data-testid="stButton"] > button[data-testid="stBaseButton-secondary"]:hover p,
-    div[data-testid="stButton"] > button[data-testid="baseButton-secondary"]:hover p {
-        color: #FFFFFF !important;
     }
     </style>
     """
@@ -999,7 +921,7 @@ def show_module1():
             opt_k = st.session_state.optimum_k
             col_grafik, col_table, _ = st.columns([1.35, 0.95, 0.7], gap="medium")
             with col_grafik:
-                fig, ax = plt.subplots(figsize=(6.2, 3.6), dpi=100)
+                fig, ax = plt.subplots(figsize=(5.6, 3.3), dpi=240)
                 ax.plot(
                     st.session_state.k_degerleri,
                     st.session_state.wcss,
@@ -1010,21 +932,21 @@ def show_module1():
                 )
                 opt_idx = st.session_state.k_degerleri.index(opt_k)
                 opt_wcss = st.session_state.wcss[opt_idx]
-                ax.plot(opt_k, opt_wcss, marker='o', markersize=8, color='red')
-                ax.set_title(f"Dirsek Grafiği (Optimum k={opt_k})", fontsize=11, fontweight='bold', pad=10, color='#1E293B')
-                ax.set_xlabel("Küme Sayısı (k)", fontsize=9.5, labelpad=6, color='#334155')
-                ax.set_ylabel("SSE", fontsize=9.5, labelpad=6, color='#334155')
+                ax.plot(opt_k, opt_wcss, marker='o', markersize=8, color='#DC2626')
+                ax.set_title(f"Dirsek Grafiği (Optimum k={opt_k})", fontsize=10.5, fontweight='bold', pad=10, color='#1E293B')
+                ax.set_xlabel("Küme Sayısı (k)", fontsize=9, labelpad=6, color='#334155')
+                ax.set_ylabel("SSE (WCSS)", fontsize=9, labelpad=6, color='#334155')
                 ax.set_xticks(st.session_state.k_degerleri)
                 ax.tick_params(axis='both', labelsize=8.5, colors='#475569')
                 ax.spines['top'].set_visible(False)
                 ax.spines['right'].set_visible(False)
-                ax.grid(True, linestyle='--', alpha=0.5)
+                ax.grid(True, linestyle='--', alpha=0.45)
                 fig.tight_layout()
                 st.pyplot(fig, use_container_width=False)
                 plt.close(fig)
             with col_table:
                 sse_df = pd.DataFrame({"Küme Sayısı (k)": st.session_state.k_degerleri, "SSE": [f"{v:,.2f}" for v in st.session_state.wcss]})
-                st.dataframe(sse_df, use_container_width=True, hide_index=True, height=355)
+                st.dataframe(sse_df, use_container_width=True, hide_index=True, height=340)
 
             st.markdown("#### K-Means Küme Merkezleri (Aday İşleme Merkezleri)")
             try:
@@ -1057,7 +979,6 @@ def show_module1():
                     tablo_satirlari = []
                     m_kmeans = folium.Map(location=[39.0, 35.0], zoom_start=6)
 
-                    # Önce kümeye göre renklendirilmiş Pareto şehirlerini (Aday Toplama Merkezleri) çiz
                     for idx, merkez in enumerate(kmeans_merkezler, start=1):
                         kume_rengi = kume_renkleri[(idx - 1) % len(kume_renkleri)]
                         kod = merkez.get("Kod", f"İM-{idx}")
@@ -1104,7 +1025,6 @@ def show_module1():
                                 popup=folium.Popup(il_popup_html, max_width=240),
                             ).add_to(m_kmeans)
 
-                    # Ardından K-Means tam küme merkezlerini (Aday İşleme Merkezleri) üst katmanda belirgin kırmızı işaretçiyle çiz
                     for idx, merkez in enumerate(kmeans_merkezler, start=1):
                         kod = merkez.get("Kod", f"İM-{idx}")
                         en_yakin_il = il_adini_normalize_et(merkez.get("İl", "")) or "-"
@@ -1231,7 +1151,6 @@ def show_module1():
                     "popup": popup_html,
                 })
 
-            # Çakışan / çok yakın (< 0.05 derece) noktaları dinamik grupla (yalnızca görsel çizim için)
             ziyaret = [False] * len(harita_noktalari)
             offset_yaricap = 0.12
             yakinlik_esigi = 0.05
@@ -1305,7 +1224,6 @@ def show_module1():
 # 5. MODÜL 2: MILP OPTİMİZASYON VE SENARYO ANALİZİ
 # ==========================================
 def _sayisal_cpu_suresi(res_dict):
-    """Sonuç sözlüğündeki cpu_suresi_sn değerini geçerli bir float saniye olarak döndürür."""
     if not isinstance(res_dict, dict):
         return None
     raw = res_dict.get("cpu_suresi_sn")
@@ -1319,11 +1237,6 @@ def _sayisal_cpu_suresi(res_dict):
 
 
 def solve_milp_model(params):
-    """
-    Tezdeki 5 dönemli (t = 1..5), stoklu (I1..I4) ve kâr maksimizasyonlu tam
-    MILP modelini SciPy HiGHS / PuLP uyumlu altyapı ile çözer; hem 5 yıllık
-    genel özeti hem dönem bazlı (`donemler[1..5]`) çıktıları döndürür.
-    """
     t0 = time.perf_counter()
     sonuc = milp_5_donem_coz(params)
     gecen_sn = round(max(0.0, float(time.perf_counter() - t0)), 4)
@@ -1338,6 +1251,7 @@ def solve_milp_model(params):
                 except (TypeError, ValueError):
                     pass
     return sonuc
+
 
 def _quadratic_bezier_yay(p1, p2, egrilik=0.18, adim=18):
     lat1, lon1 = float(p1[0]), float(p1[1])
@@ -1440,7 +1354,6 @@ def _render_opt_tesis_haritasi(
 
     m_opt = folium.Map(location=[39.0, 35.0], zoom_start=5.5)
 
-    # En alt katman: Şehir -> Toplama Merkezi (Z > 0) kavisli mavi yayları (quadratic Bezier)
     z_toplam_akislar = {}
     for r in (z_rows or []):
         il_kaynak = il_adini_normalize_et(r.get("İl (i)", ""))
@@ -1466,7 +1379,6 @@ def _render_opt_tesis_haritasi(
                 tooltip=f"{il_kaynak} → {j_hedef}: {toplam_adet:,.0f} adet batarya",
             ).add_to(m_opt)
 
-    # Akış çizgileri (README.md: Toplama→İşleme düz kırmızı, İşleme→İÖM/GDM kesikli siyah)
     cizilen_w1 = set()
     for r in (w1_rows or []):
         j_il = il_adini_normalize_et(r.get("Toplama Merkezi (j)", ""))
@@ -1513,7 +1425,6 @@ def _render_opt_tesis_haritasi(
                     tooltip=f"İşleme → Geri Dönüşüm: {k_il} → {m_il}",
                 ).add_to(m_opt)
 
-    # Çakışan / çok yakın (< 0.05 derece) açık tesisler için dinamik mikro görsel kaydırma
     ziyaret = [False] * len(harita_noktalari)
     offset_yaricap = 0.12
     yakinlik_esigi = 0.05
@@ -1585,27 +1496,27 @@ def _grafik_aktif_tesisler(x1_t, x2_t, x3_t, x4_t, t_no):
         return
 
     x_pos = np.arange(len(turler))
-    bar_w = 0.36
-    fig, ax = plt.subplots(figsize=(5.8, 3.6), dpi=100)
+    bar_w = 0.35
+    fig, ax = plt.subplots(figsize=(5.4, 3.2), dpi=240)
     b_aday = ax.bar(x_pos - bar_w / 2, aday_sayilari, width=bar_w, label="Aday Sayısı", color="#CBD5E1")
     b_aktif = ax.bar(x_pos + bar_w / 2, aktif_sayilari, width=bar_w, label="Aktif Tesis", color="#2B6CB0")
 
     for bar in list(b_aday) + list(b_aktif):
         h = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width() / 2, h + 0.15, f"{int(h)}", ha="center", va="bottom", fontsize=8.5, color="#1E293B")
+        ax.text(bar.get_x() + bar.get_width() / 2, h + 0.15, f"{int(h)}", ha="center", va="bottom", fontsize=8, fontweight="bold", color="#1E293B")
 
     ax.set_xticks(x_pos)
     ax.set_xticklabels(turler, fontsize=8.5, color="#1E293B")
-    ax.set_ylabel("Tesis Sayısı", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — Aday ve Aktif Tesis Karşılaştırması", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.set_ylim(0, max(aday_sayilari + [1]) * 1.22)
-    ax.tick_params(axis="y", labelsize=8.5, colors="#475569")
+    ax.set_ylabel("Tesis Sayısı", fontsize=8.5, color="#334155")
+    ax.set_title(f"Dönem {t_no} — Aday ve Aktif Tesis Karşılaştırması", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+    ax.set_ylim(0, max(aday_sayilari + [1]) * 1.24)
+    ax.tick_params(axis="y", labelsize=8, colors="#475569")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="y", linestyle="--", alpha=0.45)
-    ax.legend(frameon=False, fontsize=8.5)
+    ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, use_container_width=False)
     plt.close(fig)
 
 
@@ -1631,16 +1542,21 @@ def _grafik_toplama_z(z_rows, t_no):
         st.info(f"Dönem {t_no} için toplama (Z) grafiği oluşturulacak pozitif veri bulunmamaktadır.")
         return
 
-    fig, ax = plt.subplots(figsize=(5.8, 3.8), dpi=100)
-    ax.barh(grup["Toplama Merkezi (j)"], grup["Miktar (Adet)"], color="#2B6CB0")
-    ax.set_xlabel("Toplanan Batarya (Adet)", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — Toplama Merkezlerine Göre Hacim (İlk 10)", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.tick_params(axis="both", labelsize=8.5, colors="#475569")
+    fig, ax = plt.subplots(figsize=(5.4, 3.4), dpi=240)
+    bars = ax.barh(grup["Toplama Merkezi (j)"], grup["Miktar (Adet)"], color="#2B6CB0", height=0.62)
+    max_v = float(grup["Miktar (Adet)"].max())
+    for bar in bars:
+        w = bar.get_width()
+        ax.text(w + max_v * 0.015, bar.get_y() + bar.get_height() / 2, f"{w:,.0f}", va="center", ha="left", fontsize=7.8, color="#1E293B")
+    ax.set_xlim(0, max_v * 1.18)
+    ax.set_xlabel("Toplanan Batarya (Adet)", fontsize=8.5, color="#334155")
+    ax.set_title(f"Dönem {t_no} — Toplama Merkezlerine Göre Hacim (İlk 10)", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+    ax.tick_params(axis="both", labelsize=8, colors="#475569")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="x", linestyle="--", alpha=0.45)
     fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, use_container_width=False)
     plt.close(fig)
 
 
@@ -1658,22 +1574,23 @@ def _grafik_akislar_w(w1_rows, w2_rows, w3_rows, w4_rows, t_no):
     degerler = [w2_toplam, w3_toplam, w4_toplam]
     renkler = ["#2E8B57", "#2B6CB0", "#64748B"]
 
-    fig, ax = plt.subplots(figsize=(5.8, 3.8), dpi=100)
-    bars = ax.bar(kanallar, degerler, color=renkler, width=0.52)
+    fig, ax = plt.subplots(figsize=(5.4, 3.4), dpi=240)
+    bars = ax.bar(kanallar, degerler, color=renkler, width=0.50)
     max_val = max(degerler) if degerler else 1.0
     for bar in bars:
         h = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width() / 2, h + (max_val * 0.02 if max_val > 0 else 0.1), f"{h:,.0f}", ha="center", va="bottom", fontsize=8.5, color="#1E293B")
+        ax.text(bar.get_x() + bar.get_width() / 2, h + (max_val * 0.02 if max_val > 0 else 0.1), f"{h:,.0f}", ha="center", va="bottom", fontsize=8, fontweight="bold", color="#1E293B")
 
-    ax.set_ylabel("Hücre Sayısı", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — İşleme Sonrası Hücre Akış Dağılımı", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.set_ylim(0, (max_val * 1.18) if max_val > 0 else 1.0)
-    ax.tick_params(axis="both", labelsize=8.5, colors="#475569")
+    ax.yaxis.set_major_formatter(FuncFormatter(_sayi_kisalt))
+    ax.set_ylabel("Hücre Sayısı", fontsize=8.5, color="#334155")
+    ax.set_title(f"Dönem {t_no} — İşleme Sonrası Hücre Akış Dağılımı", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+    ax.set_ylim(0, (max_val * 1.20) if max_val > 0 else 1.0)
+    ax.tick_params(axis="both", labelsize=8, colors="#475569")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="y", linestyle="--", alpha=0.45)
     fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, use_container_width=False)
     plt.close(fig)
     st.caption(f"W1 (Toplama → İşleme) toplam akışı: **{w1_toplam:,.0f} adet batarya**")
 
@@ -1696,65 +1613,38 @@ def _grafik_pazar_satislari_v(v_rows, t_no):
     pazarlar = list(pivot.index)
     tipler = list(pivot.columns)
     x_pos = np.arange(len(pazarlar))
-    bar_w = 0.36 if len(tipler) > 1 else 0.48
+    bar_w = 0.35 if len(tipler) > 1 else 0.46
     tip_renkleri = {"Binek": "#2B6CB0", "Agir_Vasita": "#2E8B57"}
 
-    fig, ax = plt.subplots(figsize=(5.8, 3.6), dpi=100)
+    fig, ax = plt.subplots(figsize=(5.4, 3.3), dpi=240)
     for idx_t, tip in enumerate(tipler):
         kaydirma = (idx_t - (len(tipler) - 1) / 2.0) * bar_w
         etiket = "Binek" if tip == "Binek" else ("Ağır Vasıta" if tip == "Agir_Vasita" else str(tip))
-        ax.bar(
+        vals = pivot[tip].to_numpy(dtype=float)
+        bars = ax.bar(
             x_pos + kaydirma,
-            pivot[tip].to_numpy(dtype=float),
+            vals,
             width=bar_w,
             label=etiket,
             color=tip_renkleri.get(tip, "#64748B"),
         )
+        for bar in bars:
+            h = bar.get_height()
+            if h > 0:
+                ax.text(bar.get_x() + bar.get_width() / 2, h, f"{h:,.0f}", ha="center", va="bottom", fontsize=7.5, color="#1E293B")
 
+    ax.yaxis.set_major_formatter(FuncFormatter(_sayi_kisalt))
     ax.set_xticks(x_pos)
-    ax.set_xticklabels(pazarlar, fontsize=8.5, color="#1E293B", rotation=12, ha="right")
-    ax.set_ylabel("Satılan Hücre", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — Pazar ve Batarya Tipine Göre Satışlar (V)", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.tick_params(axis="y", labelsize=8.5, colors="#475569")
+    ax.set_xticklabels(pazarlar, fontsize=8, color="#1E293B", rotation=10, ha="right")
+    ax.set_ylabel("Satılan Hücre", fontsize=8.5, color="#334155")
+    ax.set_title(f"Dönem {t_no} — Pazar ve Batarya Tipine Göre Satışlar (V)", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+    ax.tick_params(axis="y", labelsize=8, colors="#475569")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="y", linestyle="--", alpha=0.45)
-    ax.legend(frameon=False, fontsize=8.5)
+    ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
-    plt.close(fig)
-
-
-def _grafik_stoklar_i(i1_rows, i2_rows, i3_rows, i4_rows, t_no):
-    i1_top = sum(float(r.get("Stok (Adet)", 0.0) or 0.0) for r in (i1_rows or []))
-    i2_top = sum(float(r.get("Stok (Adet)", 0.0) or 0.0) for r in (i2_rows or []))
-    i3_top = sum(float(r.get("Stok (Hücre)", 0.0) or 0.0) for r in (i3_rows or []))
-    i4_top = sum(float(r.get("Stok (Hücre)", 0.0) or 0.0) for r in (i4_rows or []))
-
-    if (i1_top + i2_top + i3_top + i4_top) <= 0:
-        st.info(f"Dönem {t_no} için dönem sonu stok (I1..I4) bulunmamaktadır.")
-        return
-
-    asamalar = ["I1 Toplama\n(Adet)", "I2 İşleme\n(Adet)", "I3 İşleme\n(Hücre)", "I4 İkinci Ömür\n(Hücre)"]
-    degerler = [i1_top, i2_top, i3_top, i4_top]
-    renkler = ["#2B6CB0", "#3B82C4", "#2E8B57", "#64748B"]
-
-    fig, ax = plt.subplots(figsize=(5.8, 3.6), dpi=100)
-    bars = ax.bar(asamalar, degerler, color=renkler, width=0.52)
-    max_val = max(degerler) if degerler else 1.0
-    for bar in bars:
-        h = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width() / 2, h + (max_val * 0.02 if max_val > 0 else 0.1), f"{h:,.0f}", ha="center", va="bottom", fontsize=8.5, color="#1E293B")
-
-    ax.set_ylabel("Dönem Sonu Stok Miktarı", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — Aşamalara Göre Dönem Sonu Stokları", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.set_ylim(0, (max_val * 1.18) if max_val > 0 else 1.0)
-    ax.tick_params(axis="both", labelsize=8.5, colors="#475569")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(axis="y", linestyle="--", alpha=0.45)
-    fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, use_container_width=False)
     plt.close(fig)
 
 
@@ -1767,7 +1657,6 @@ _STOK_TURU_TANIMLARI = (
 
 
 def _stok_kayitlarini_birlestir(dv, t_no=None):
-    """Tek bir döneme ait I1..I4 stok kayıtlarını merkez ve stok türü bazlı standart listeye dönüştürür."""
     birlesik = []
     if not isinstance(dv, dict):
         return birlesik
@@ -1801,7 +1690,6 @@ def _stok_kayitlarini_birlestir(dv, t_no=None):
 
 
 def _grafik_stoklar_merkez_bazli(dv, t_no):
-    """Tek dönem için Merkez (İl) + Stok Türü bazlı yüksekten düşüğe sıralı yatay çubuk grafik çizer."""
     try:
         kayitlar = _stok_kayitlarini_birlestir(dv, t_no=t_no)
         if not kayitlar:
@@ -1820,8 +1708,7 @@ def _grafik_stoklar_merkez_bazli(dv, t_no):
             return
 
         toplam_satir = len(grup)
-        plot_df = grup.head(15).copy()
-        plot_df = plot_df.iloc[::-1].reset_index(drop=True)
+        plot_df = grup.head(12).copy().iloc[::-1].reset_index(drop=True)
 
         renk_haritasi = {kod: renk for kod, _, _, _, _, renk in _STOK_TURU_TANIMLARI}
         etiket_haritasi = {kod: etiket for kod, _, etiket, _, _, _ in _STOK_TURU_TANIMLARI}
@@ -1831,9 +1718,9 @@ def _grafik_stoklar_merkez_bazli(dv, t_no):
         renkler = [renk_haritasi.get(str(k), "#2B6CB0") for k in plot_df["Stok Kodu"]]
         birimler = plot_df["Birim"].tolist()
 
-        yukseklik = max(3.4, min(7.2, 0.44 * len(plot_df) + 1.5))
-        fig, ax = plt.subplots(figsize=(6.0, yukseklik), dpi=100)
-        bars = ax.barh(etiketler, degerler, color=renkler, height=0.62)
+        yukseklik = max(2.8, min(4.6, 0.34 * len(plot_df) + 1.3))
+        fig, ax = plt.subplots(figsize=(5.4, yukseklik), dpi=240)
+        bars = ax.barh(etiketler, degerler, color=renkler, height=0.58)
 
         max_val = float(np.max(degerler)) if len(degerler) else 1.0
         for bar, birim in zip(bars, birimler):
@@ -1844,7 +1731,7 @@ def _grafik_stoklar_merkez_bazli(dv, t_no):
                 f"{w:,.0f} {birim}",
                 va="center",
                 ha="left",
-                fontsize=8,
+                fontsize=7.6,
                 color="#1E293B",
             )
 
@@ -1854,27 +1741,28 @@ def _grafik_stoklar_merkez_bazli(dv, t_no):
                 plt.Rectangle((0, 0), 1, 1, color=renk_haritasi[kod], label=etiket_haritasi[kod])
                 for kod in mevcut_kodlar
             ]
-            ax.legend(handles=handles, frameon=False, fontsize=7.8, loc="lower right")
+            ax.legend(handles=handles, frameon=False, fontsize=7.4, loc="lower right")
 
-        ax.set_xlabel("Dönem Sonu Stok Miktarı", fontsize=9, color="#334155")
-        ax.set_title(f"Dönem {t_no} — Merkez ve Stok Türü Bazlı Stoklar", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-        ax.set_xlim(0, (max_val * 1.28) if max_val > 0 else 1.0)
-        ax.tick_params(axis="both", labelsize=8.3, colors="#475569")
+        ax.xaxis.set_major_formatter(FuncFormatter(_sayi_kisalt))
+        ax.set_xlabel("Dönem Sonu Stok Miktarı", fontsize=8.5, color="#334155")
+        ax.set_title(f"Dönem {t_no} — Merkez ve Stok Türü Bazlı Stoklar", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+        ax.set_xlim(0, (max_val * 1.30) if max_val > 0 else 1.0)
+        ax.tick_params(axis="both", labelsize=8, colors="#475569")
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         ax.grid(axis="x", linestyle="--", alpha=0.45)
         fig.tight_layout()
-        st.pyplot(fig, use_container_width=True)
+        st.pyplot(fig, use_container_width=False)
         plt.close(fig)
 
-        if toplam_satir > 15:
-            st.caption(f"Grafikte en yüksek stoka sahip ilk 15 merkez/stok türü gösterilmektedir (toplam {toplam_satir} kayıt tabloda yer almaktadır).")
+        if toplam_satir > 12:
+            st.caption(f"Grafikte en yüksek stoka sahip ilk 12 merkez/stok türü gösterilmektedir (toplam {toplam_satir} kayıt tabloda yer almaktadır).")
     except Exception as e:
         st.warning(f"Dönem {t_no} merkez bazlı stok grafiği oluşturulurken bir sorun oluştu: {e}")
 
 
 def _render_5_donem_stok_birikimi(donemler_sozluk):
-    """5 Dönem Karşılaştırma sekmesinde Dönem ve Merkez Bazlı Stok Birikimi pivot tablosu ve yığılmış grafiği gösterir."""
+    """5 Dönem Karşılaştırma sekmesinde Dönem ve Merkez Bazlı Stok Birikimi tablosu ve kompakt grafiğini yan yana gösterir."""
     st.markdown("#### Dönem ve Merkez Bazlı Stok Birikimi (I1..I4)")
     try:
         tum_kayitlar = []
@@ -1917,67 +1805,71 @@ def _render_5_donem_stok_birikimi(donemler_sozluk):
         for col in donem_kolonlari + ["5 Dönem Toplamı"]:
             df_pivot_gosterim[col] = df_pivot_gosterim[col].round(2)
 
-        st.dataframe(
-            df_pivot_gosterim,
-            use_container_width=True,
-            hide_index=True,
-            height=min(360, 38 + 35 * len(df_pivot_gosterim)),
-        )
+        col_stok_tbl, col_stok_grf = st.columns([1.25, 1.05], gap="medium")
 
-        # Yığılmış yatay çubuk grafik (Merkez (İl) × Stok Türü üzerinde Dönem 1..5 yığılımı)
-        toplam_satir = len(pivot)
-        plot_df = pivot.head(15).iloc[::-1].reset_index(drop=True)
-        etiketler = [f"{r['Merkez (İl)']} — {r['Stok Kodu']}" for _, r in plot_df.iterrows()]
-        donem_renkleri = ["#1E3A8A", "#2B6CB0", "#3B82C4", "#60A5FA", "#93C5FD"]
-
-        yukseklik = max(3.6, min(7.6, 0.46 * len(plot_df) + 1.6))
-        fig_stk, ax_stk = plt.subplots(figsize=(8.6, yukseklik), dpi=100)
-        sol_ofset = np.zeros(len(plot_df), dtype=float)
-        for idx_d, d_kol in enumerate(donem_kolonlari):
-            degerler_d = plot_df[d_kol].to_numpy(dtype=float)
-            ax_stk.barh(
-                etiketler,
-                degerler_d,
-                left=sol_ofset,
-                label=d_kol,
-                color=donem_renkleri[idx_d],
-                height=0.62,
+        with col_stok_tbl:
+            st.dataframe(
+                df_pivot_gosterim,
+                use_container_width=True,
+                hide_index=True,
+                height=min(340, 38 + 35 * len(df_pivot_gosterim)),
             )
-            sol_ofset += degerler_d
 
-        max_top = float(np.max(sol_ofset)) if len(sol_ofset) else 1.0
-        for y_idx, (toplam_val, birim) in enumerate(zip(sol_ofset, plot_df["Birim"].tolist())):
-            ax_stk.text(
-                toplam_val + (max_top * 0.015 if max_top > 0 else 0.1),
-                y_idx,
-                f"{toplam_val:,.0f} {birim}",
-                va="center",
-                ha="left",
-                fontsize=8.2,
+        with col_stok_grf:
+            toplam_satir = len(pivot)
+            plot_df = pivot.head(10).iloc[::-1].reset_index(drop=True)
+            etiketler = [f"{r['Merkez (İl)']} — {r['Stok Kodu']}" for _, r in plot_df.iterrows()]
+            donem_renkleri = ["#1E3A8A", "#2B6CB0", "#3B82C4", "#60A5FA", "#93C5FD"]
+
+            yukseklik = max(2.9, min(4.3, 0.34 * len(plot_df) + 1.4))
+            fig_stk, ax_stk = plt.subplots(figsize=(5.6, yukseklik), dpi=240)
+            sol_ofset = np.zeros(len(plot_df), dtype=float)
+            for idx_d, d_kol in enumerate(donem_kolonlari):
+                degerler_d = plot_df[d_kol].to_numpy(dtype=float)
+                ax_stk.barh(
+                    etiketler,
+                    degerler_d,
+                    left=sol_ofset,
+                    label=d_kol,
+                    color=donem_renkleri[idx_d],
+                    height=0.58,
+                )
+                sol_ofset += degerler_d
+
+            max_top = float(np.max(sol_ofset)) if len(sol_ofset) else 1.0
+            for y_idx, (toplam_val, birim) in enumerate(zip(sol_ofset, plot_df["Birim"].tolist())):
+                ax_stk.text(
+                    toplam_val + (max_top * 0.015 if max_top > 0 else 0.1),
+                    y_idx,
+                    f"{toplam_val:,.0f} {birim}",
+                    va="center",
+                    ha="left",
+                    fontsize=7.5,
+                    color="#1E293B",
+                )
+
+            ax_stk.xaxis.set_major_formatter(FuncFormatter(_sayi_kisalt))
+            ax_stk.set_xlabel("5 Dönemlik Toplam Stok (Adet / Hücre)", fontsize=8.2, color="#334155")
+            ax_stk.set_title(
+                "Dönem ve Merkez Bazlı Stok Birikimi (Dönem 1–5)",
+                fontsize=9.8,
+                fontweight="bold",
+                pad=8,
                 color="#1E293B",
             )
-
-        ax_stk.set_xlabel("5 Dönemlik Toplam Stok Birikimi (Adet / Hücre)", fontsize=9.2, color="#334155")
-        ax_stk.set_title(
-            "Dönem ve Merkez Bazlı Stok Birikimi (Dönem 1–5 Yığılmış)",
-            fontsize=11,
-            fontweight="bold",
-            pad=10,
-            color="#1E293B",
-        )
-        ax_stk.set_xlim(0, (max_top * 1.24) if max_top > 0 else 1.0)
-        ax_stk.tick_params(axis="both", labelsize=8.4, colors="#475569")
-        ax_stk.spines["top"].set_visible(False)
-        ax_stk.spines["right"].set_visible(False)
-        ax_stk.grid(axis="x", linestyle="--", alpha=0.45)
-        ax_stk.legend(frameon=False, fontsize=8.4, ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.14))
-        fig_stk.tight_layout()
-        st.pyplot(fig_stk, use_container_width=True)
-        plt.close(fig_stk)
+            ax_stk.set_xlim(0, (max_top * 1.28) if max_top > 0 else 1.0)
+            ax_stk.tick_params(axis="both", labelsize=7.8, colors="#475569")
+            ax_stk.spines["top"].set_visible(False)
+            ax_stk.spines["right"].set_visible(False)
+            ax_stk.grid(axis="x", linestyle="--", alpha=0.45)
+            ax_stk.legend(frameon=False, fontsize=7.4, ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.18))
+            fig_stk.tight_layout()
+            st.pyplot(fig_stk, use_container_width=False)
+            plt.close(fig_stk)
 
         not_metni = "Not: I1 ve I2 stokları batarya (Adet), I3 ve I4 stokları hücre (Hücre) cinsindendir."
-        if toplam_satir > 15:
-            not_metni += f" Grafikte en yüksek 5 dönem toplamına sahip ilk 15 satır gösterilmektedir (toplam {toplam_satir} satır tabloda yer almaktadır)."
+        if toplam_satir > 10:
+            not_metni += f" Grafikte en yüksek 5 dönem toplamına sahip ilk 10 satır gösterilmektedir (toplam {toplam_satir} satır tabloda yer almaktadır)."
         st.caption(not_metni)
     except Exception as e:
         st.warning(f"Dönem ve merkez bazlı stok birikimi analizi oluşturulurken bir sorun oluştu: {e}")
@@ -2009,22 +1901,23 @@ def _grafik_hammadde_delta(delta_rows, t_no):
     etiketler = [etiket_map.get(str(m), str(m)) for m in grup["Materyal (n)"]]
     miktarlar = grup["Geri Kazanılan Miktar (kg)"].to_numpy(dtype=float)
 
-    fig, ax = plt.subplots(figsize=(5.8, 3.6), dpi=100)
-    bars = ax.barh(etiketler, miktarlar, color="#2E8B57")
+    fig, ax = plt.subplots(figsize=(5.4, 3.3), dpi=240)
+    bars = ax.barh(etiketler, miktarlar, color="#2E8B57", height=0.60)
     max_val = float(np.max(miktarlar)) if len(miktarlar) else 1.0
     for bar in bars:
         w = bar.get_width()
-        ax.text(w + (max_val * 0.015 if max_val > 0 else 0.1), bar.get_y() + bar.get_height() / 2, f"{w:,.1f} kg", va="center", ha="left", fontsize=8, color="#1E293B")
+        ax.text(w + (max_val * 0.015 if max_val > 0 else 0.1), bar.get_y() + bar.get_height() / 2, f"{w:,.1f} kg", va="center", ha="left", fontsize=7.6, color="#1E293B")
 
-    ax.set_xlabel("Geri Kazanılan Miktar (kg)", fontsize=9, color="#334155")
-    ax.set_title(f"Dönem {t_no} — Geri Kazanılan Hammadde Miktarları (kg)", fontsize=10.5, fontweight="bold", pad=10, color="#1E293B")
-    ax.set_xlim(0, (max_val * 1.24) if max_val > 0 else 1.0)
-    ax.tick_params(axis="both", labelsize=8.5, colors="#475569")
+    ax.xaxis.set_major_formatter(FuncFormatter(_sayi_kisalt))
+    ax.set_xlabel("Geri Kazanılan Miktar (kg)", fontsize=8.5, color="#334155")
+    ax.set_title(f"Dönem {t_no} — Geri Kazanılan Hammadde Miktarları (kg)", fontsize=10, fontweight="bold", pad=10, color="#1E293B")
+    ax.set_xlim(0, (max_val * 1.26) if max_val > 0 else 1.0)
+    ax.tick_params(axis="both", labelsize=8, colors="#475569")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="x", linestyle="--", alpha=0.45)
     fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, use_container_width=False)
     plt.close(fig)
 
 
@@ -2100,18 +1993,54 @@ def show_module2():
         R3 = round(100.0 - (R1 + R2), 2)
         c5.metric("Bertaraf Oranı R3 (%)", f"%{R3}", delta="Otomatik", delta_color="off")
 
-    with st.expander("B. Tesis Kapasiteleri ve Sabit İnşa Maliyetleri", expanded=False):
+    with st.expander("B. Tesis Kapasiteleri (Tablo 5.4) ve Sabit İnşa Maliyetleri (Baz Değer)", expanded=False):
         k1, k2, k3, k4 = st.columns(4)
-        cap_j = k1.number_input("Toplama Kapasitesi", min_value=0, max_value=None, value=100000, step=5000)
-        cap_k = k2.number_input("İşleme Kapasitesi", min_value=0, max_value=None, value=100000, step=5000)
-        cap_l = k3.number_input("İkinci Ömür Kapasitesi (Ton)", min_value=0, max_value=None, value=15000, step=500)
-        cap_m = k4.number_input("Geri Dönüşüm Kapasitesi (Ton)", min_value=0, max_value=None, value=30000, step=1000)
+        cap_j = k1.number_input(
+            "Toplama Kapasitesi (Adet)",
+            min_value=0,
+            max_value=None,
+            value=1750,
+            step=50,
+            help="Meraj vd. (2024): 1.500 – 2.000 adet batarya/yıl",
+        )
+        cap_k = k2.number_input(
+            "İşleme Kapasitesi (Adet)",
+            min_value=0,
+            max_value=None,
+            value=600,
+            step=25,
+            help="Meraj vd. (2024): 500 – 700 adet batarya/yıl",
+        )
+        cap_l = k3.number_input(
+            "İkinci Ömür Kapasitesi (Ton)",
+            min_value=0,
+            max_value=None,
+            value=450,
+            step=25,
+            help="Yin vd. (2025): 350 – 525 ton/yıl",
+        )
+        cap_m = k4.number_input(
+            "Geri Dönüşüm Kapasitesi (Ton)",
+            min_value=0,
+            max_value=None,
+            value=1000,
+            step=50,
+            help="Wang vd. (2024): 1.000 ton/yıl",
+        )
 
         m1, m2, m3, m4 = st.columns(4)
-        fj = m1.number_input("Toplama İnşa ($)", min_value=0, max_value=None, value=250000, step=25000)
-        fk = m2.number_input("İşleme İnşa ($)", min_value=0, max_value=None, value=400000, step=25000)
-        fl = m3.number_input("İkinci Ömür İnşa ($)", min_value=0, max_value=None, value=650000, step=25000)
-        fm = m4.number_input("Geri Dönüşüm İnşa ($)", min_value=0, max_value=None, value=450000, step=25000)
+        fj = m1.number_input("Toplama İnşa ($)", min_value=0, max_value=None, value=50000, step=5000)
+        fk = m2.number_input("İşleme İnşa ($)", min_value=0, max_value=None, value=80000, step=5000)
+        fl = m3.number_input("İkinci Ömür İnşa ($)", min_value=0, max_value=None, value=130000, step=5000)
+        fm = m4.number_input("Geri Dönüşüm İnşa ($)", min_value=0, max_value=None, value=90000, step=5000)
+
+        enf_carpanlar = enflasyon_carpanlari_hesapla(YILLIK_ENFLASYON_ORANLARI, ilk_yil_baz=False)
+        st.caption(
+            "Yıllık Enflasyon Oranları (1–5. Yıl): "
+            "%29.6, %22.0, %18.0, %15.0, %12.0  |  "
+            "1. Yıldan İtibaren Bileşik Çarpanlar: "
+            + ", ".join(f"Yıl {i+1}: {c:.4f}x" for i, c in enumerate(enf_carpanlar))
+        )
 
     with st.expander("C. Birim Taşıma, İşlem Maliyetleri ve Satış Fiyatları", expanded=False):
         t1, t2, t3, t4, t5 = st.columns(5)
@@ -2155,6 +2084,7 @@ def show_module2():
                     }
                     sonuc = solve_milp_model(params)
                     st.session_state.milp_sonuc = sonuc
+                    st.session_state.aktif_senaryo_etiketi = senaryo_adi
 
                     uygun_cozum_var = bool(sonuc.get('uygun_cozum_bulundu', sonuc.get('durum') == 'Optimal'))
                     if uygun_cozum_var:
@@ -2200,8 +2130,6 @@ def show_module2():
                         f"Durum: **{durum_metin}**.{cpu_bilgi} Lütfen Max CPU Time değerini artırıp tekrar deneyin."
                     )
                 )
-                if uyari_mesaji and cpu_bilgi:
-                    st.caption(f"Durum: {durum_metin} |{cpu_bilgi}")
             else:
                 st.error(
                     f"Model uygun çözüm bulamadı! Durum: **{durum_metin}**.{cpu_bilgi}"
@@ -2287,10 +2215,10 @@ def show_module2():
                         df_karsilastirma_gosterim,
                         use_container_width=True,
                         hide_index=True,
-                        height=min(280, 38 + 35 * len(df_karsilastirma_gosterim)),
+                        height=min(250, 38 + 35 * len(df_karsilastirma_gosterim)),
                     )
 
-                    col_graf, col_kalem = st.columns([1.45, 1], gap="medium")
+                    col_graf, col_kalem = st.columns([1.35, 1], gap="medium")
                     with col_graf:
                         donem_etiketler = [s["Dönem"] for s in karsilastirma_satirlari]
                         gelirler = [s["Gelir ($)"] for s in karsilastirma_satirlari]
@@ -2298,24 +2226,59 @@ def show_module2():
                         net_karlar = [s["Net Kâr ($)"] for s in karsilastirma_satirlari]
 
                         x_pos = np.arange(len(donem_etiketler))
-                        bar_w = 0.26
+                        bar_w = 0.25
+                        aktif_sen_ad = st.session_state.get("aktif_senaryo_etiketi", senaryo_adi)
 
-                        fig_comp, ax_comp = plt.subplots(figsize=(7.2, 3.9), dpi=100)
-                        ax_comp.bar(x_pos - bar_w, gelirler, width=bar_w, label="Gelir", color="#2E8B57")
-                        ax_comp.bar(x_pos, maliyetler, width=bar_w, label="Maliyet", color="#64748B")
-                        ax_comp.bar(x_pos + bar_w, net_karlar, width=bar_w, label="Net Kâr", color="#2B6CB0")
-                        ax_comp.axhline(0, color="#334155", linewidth=0.8)
+                        fig_comp, ax_comp = plt.subplots(figsize=(6.4, 3.6), dpi=240)
+                        b_gel = ax_comp.bar(x_pos - bar_w, gelirler, width=bar_w, label="Gelir ($)", color="#16A34A", edgecolor="#FFFFFF", linewidth=0.6)
+                        b_mal = ax_comp.bar(x_pos, maliyetler, width=bar_w, label="Maliyet ($)", color="#64748B", edgecolor="#FFFFFF", linewidth=0.6)
+                        b_kar = ax_comp.bar(x_pos + bar_w, net_karlar, width=bar_w, label="Net Kâr ($)", color="#2B6CB0", edgecolor="#FFFFFF", linewidth=0.6)
+
+                        tum_degerler = gelirler + maliyetler + net_karlar
+                        y_ust = max(tum_degerler + [1.0])
+                        y_alt = min(tum_degerler + [0.0])
+                        aralik = max(y_ust - y_alt, 1.0)
+
+                        for bar_grubu in (b_gel, b_mal, b_kar):
+                            for bar in bar_grubu:
+                                h = bar.get_height()
+                                if abs(h) > 1e-6:
+                                    va = "bottom" if h >= 0 else "top"
+                                    ofset = aralik * 0.015 if h >= 0 else -aralik * 0.018
+                                    ax_comp.text(
+                                        bar.get_x() + bar.get_width() / 2.0,
+                                        h + ofset,
+                                        _para_kisalt(h),
+                                        ha="center",
+                                        va=va,
+                                        fontsize=6.6,
+                                        fontweight="bold",
+                                        color="#1E293B",
+                                    )
+
+                        ax_comp.axhline(0, color="#334155", linewidth=0.9)
+                        ax_comp.yaxis.set_major_formatter(FuncFormatter(_para_kisalt))
+                        ax_comp.set_ylim(
+                            y_alt - aralik * 0.14 if y_alt < 0 else 0,
+                            y_ust + aralik * 0.18,
+                        )
                         ax_comp.set_xticks(x_pos)
-                        ax_comp.set_xticklabels(donem_etiketler, fontsize=9, color="#1E293B")
-                        ax_comp.set_ylabel("Tutar ($)", fontsize=9.5, color="#334155")
-                        ax_comp.set_title("5 Dönem Gelir, Maliyet ve Net Kâr Karşılaştırması", fontsize=11, fontweight="bold", pad=10, color="#1E293B")
-                        ax_comp.tick_params(axis="y", labelsize=8.5, colors="#475569")
+                        ax_comp.set_xticklabels(donem_etiketler, fontsize=8.5, fontweight="bold", color="#1E293B")
+                        ax_comp.set_ylabel("Tutar ($)", fontsize=8.8, color="#334155")
+                        ax_comp.set_title(
+                            f"5 Dönem Finansal Performans ({aktif_sen_ad} — 1. Yıldan Enflasyonlu)",
+                            fontsize=9.8,
+                            fontweight="bold",
+                            pad=10,
+                            color="#1E293B",
+                        )
+                        ax_comp.tick_params(axis="y", labelsize=8, colors="#475569")
                         ax_comp.spines["top"].set_visible(False)
                         ax_comp.spines["right"].set_visible(False)
-                        ax_comp.grid(axis="y", linestyle="--", alpha=0.45)
-                        ax_comp.legend(frameon=False, fontsize=8.5, loc="upper left")
+                        ax_comp.grid(axis="y", linestyle="--", alpha=0.4)
+                        ax_comp.legend(frameon=False, fontsize=8, ncol=3, loc="upper left")
                         fig_comp.tight_layout()
-                        st.pyplot(fig_comp, use_container_width=True)
+                        st.pyplot(fig_comp, use_container_width=False)
                         plt.close(fig_comp)
 
                     with col_kalem:
@@ -2438,7 +2401,7 @@ def show_module2():
                             _grafik_pazar_satislari_v(dv.get("V"), t_no)
 
                     with dt5:
-                        col_tbl, col_grf = st.columns([1.25, 1], gap="medium")
+                        col_tbl, col_grf = st.columns([1.2, 1], gap="medium")
                         with col_tbl:
                             st.markdown("**Merkez ve Stok Türü Bazlı Birleşik Stok Tablosu (Yüksekten Düşüğe)**")
                             birlesik_stok_t = _stok_kayitlarini_birlestir(dv, t_no=t_no)
@@ -2457,7 +2420,7 @@ def show_module2():
                                     df_stok_birlesik,
                                     use_container_width=True,
                                     hide_index=True,
-                                    height=min(360, 38 + 35 * len(df_stok_birlesik)),
+                                    height=min(340, 38 + 35 * len(df_stok_birlesik)),
                                 )
                             else:
                                 st.info(f"Dönem {t_no} için dönem sonu stok (I1..I4) bulunmamaktadır.")
