@@ -148,11 +148,8 @@ _ASCII_FOLD_MAP = str.maketrans({
 def _temiz_anahtar(metin: str) -> str:
     """Türkçe büyük/küçük harf ve Unicode birleşik karakterleri güvenli şekilde sadeleştirir."""
     nfc = unicodedata.normalize("NFC", str(metin).strip())
-    # Python .title() vb. kaynaklı birleşik nokta karakterini temizle
     nfc = nfc.replace("\u0307", "")
-    # Önce Türkçe özel büyük harfleri dönüştür, sonra lower() uygula
     kucuk = nfc.translate(_TR_LOWER_MAP).lower()
-    # Fazla boşlukları tek boşluğa indir
     return " ".join(kucuk.split())
 
 
@@ -167,7 +164,6 @@ def _il_esleme_tablosu_olustur() -> Tuple[Dict[str, str], Dict[str, str]]:
         tr_tablo[_temiz_anahtar(il)] = il
         ascii_tablo[_ascii_anahtar(il)] = il
 
-    # Yaygın alternatif yazımlar
     alternatifler = {
         "hakkâri": "Hakkari",
         "hakkari": "Hakkari",
@@ -280,13 +276,11 @@ def veriyi_oku_ve_temizle(
     if calisma.empty:
         raise ValueError("Temizleme sonrasında analiz edilebilecek geçerli kayıt kalmadı.")
 
-    # İsteğe bağlı özel koordinat sütunları varsa koru
     ozel_koord_var = "Enlem" in calisma.columns and "Boylam" in calisma.columns
     if ozel_koord_var:
         calisma["Enlem"] = pd.to_numeric(calisma["Enlem"], errors="coerce")
         calisma["Boylam"] = pd.to_numeric(calisma["Boylam"], errors="coerce")
 
-    # Mükerrer illeri birleştir
     if calisma["İl"].duplicated().any():
         if ozel_koord_var:
             calisma = calisma.groupby("İl", as_index=False).agg(
@@ -296,7 +290,6 @@ def veriyi_oku_ve_temizle(
             calisma = calisma.groupby("İl", as_index=False)["EV_Sayısı"].sum()
         uyarilar.append("Aynı il adına sahip tekrarlı satırlar toplanarak birleştirildi.")
 
-    # Koordinat eşleştirmesi (önce tablodaki Enlem/Boylam, yoksa 81 il sözlüğü)
     enlemler: List[Optional[float]] = []
     boylamlar: List[Optional[float]] = []
     eslesmeyenler: List[str] = []
@@ -345,10 +338,6 @@ def dinamik_pareto_analizi(
     """
     Tüm illeri EV_Sayısı'na göre azalan sıralar, kümülatif yüzdeyi hesaplar ve
     argmin(|Kümülatif_Yüzde - eşik|) kuralı ile en yakın kesim noktasını dinamik seçer.
-
-    Güvenlik kuralları:
-    - Her durumda en az 1 il seçilir.
-    - İki ardışık il eşiğe tam eşit uzaklıktaysa daha az il içeren (kompakt) kesim seçilir.
     """
     if not (0.0 < float(esik) <= 100.0):
         raise ValueError("Pareto eşik değeri 0 ile 100 arasında olmalıdır.")
@@ -369,7 +358,6 @@ def dinamik_pareto_analizi(
     farklar = np.abs(df_sorted["Kümülatif_Yüzde"].to_numpy(dtype=float) - float(esik))
     min_fark = float(np.min(farklar))
 
-    # Eşit uzaklık durumunda (kayan nokta toleransı ile) en az il içeren ilk indeks seçilir
     esit_indeksler = np.where(np.isclose(farklar, min_fark, rtol=0.0, atol=1e-9))[0]
     en_iyi_idx = max(0, int(esit_indeksler[0]))
 
@@ -401,7 +389,6 @@ def _kneedle_optimum_k_bul(k_degerleri: Sequence[int], wcss: Sequence[float]) ->
     if n_nokta == 1:
         return int(k_degerleri[0])
     if n_nokta == 2:
-        # Ara nokta yok: SSE düşüyorsa k=2, aksi halde k=1
         return int(k_degerleri[1]) if wcss[1] < wcss[0] - 1e-12 else int(k_degerleri[0])
 
     ks = np.asarray(k_degerleri, dtype=float)
@@ -415,21 +402,17 @@ def _kneedle_optimum_k_bul(k_degerleri: Sequence[int], wcss: Sequence[float]) ->
     if k_aralik <= 1e-12 or y_aralik <= 1e-12:
         return int(k_degerleri[0])
 
-    # [0, 1] eksen normalizasyonu
     x_norm = (ks - ks[0]) / k_aralik
     y_norm = (ys - y_min) / y_aralik
 
-    # İlk ve son noktayı birleştiren doğruya olan işaretli dik uzaklık (eğri doğrunun altındayken pozitif)
     egim = y_norm[-1] - y_norm[0]
     payda = math.sqrt(1.0 + egim * egim)
     y_dogru = y_norm[0] + egim * x_norm
     dik_uzakliklar = (y_dogru - y_norm) / payda
 
-    # Uç noktaların uzaklığı 0'dır; pozitif kırılma varsa maksimumunu al
     if float(np.max(dik_uzakliklar)) > 1e-12:
         en_iyi_idx = int(np.argmax(dik_uzakliklar))
     else:
-        # Dışbükey kırılma yoksa ara noktalar içinde mutlak maksimumu seç
         ara_uzakliklar = np.abs(dik_uzakliklar[1:-1])
         en_iyi_idx = int(np.argmax(ara_uzakliklar)) + 1
 
@@ -443,15 +426,8 @@ def dinamik_kmeans_ve_dirsek(
     koordinat_sozlugu: Optional[Dict[str, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
     """
-    Febrian & Mutasowifin (2025) yaklaşımına uygun olarak:
-    - Yalnızca Pareto'dan gelen illerin (Enlem, Boylam) koordinatlarını kullanır
-      (ağırlıksız, standartlaştırmasız, Öklid mesafesi).
-    - Maksimum küme sayısını dinamik olarak k_max = min(9, N - 1) ile sınırlar
-      (N < 10 ve N = 1, 2, 3 dahil tüm durumlarda çökmeden çalışır).
-    - Her k için SSE (WCSS) hesaplar, random_state sabitler ve Kneedle (maksimum
-      dik uzaklık) yöntemiyle optimum k değerini otomatik önerir.
-    - Her kümenin merkezine (centroid) kendi küme üyeleri arasından Öklid mesafesi
-      en yakın ili seçerek çakışmasız tam k adet Aday İşleme Merkezi döndürür.
+    Febrian & Mutasowifin (2025) yaklaşımına uygun olarak Pareto'dan gelen illeri
+    K-Means ile kümeler ve Kneedle yöntemiyle optimum küme sayısını belirler.
     """
     if pareto_df is None or pareto_df.empty:
         raise ValueError("K-Means kümeleme için Pareto çıktısı boş olamaz.")
@@ -483,7 +459,6 @@ def dinamik_kmeans_ve_dirsek(
     X = np.asarray(coords, dtype=float)
     benzersiz_nokta = int(len(np.unique(X, axis=0)))
 
-    # Sınır durumu: tek il veya tüm koordinatlar özdeş
     if n_il == 1 or benzersiz_nokta <= 1:
         k_degerleri = [1]
         wcss = [0.0]
@@ -492,7 +467,6 @@ def dinamik_kmeans_ve_dirsek(
         etiketler = np.zeros(n_il, dtype=int)
         centroidler = np.array([X.mean(axis=0)], dtype=float)
     else:
-        # İstenen kural: k_max = min(9, N - 1) (ve benzersiz nokta sayısını aşmama güvenliği)
         k_max = max(1, min(9, n_il - 1, benzersiz_nokta))
         k_degerleri = list(range(1, k_max + 1))
         wcss = []
@@ -525,7 +499,6 @@ def dinamik_kmeans_ve_dirsek(
         etiketler = kmeans_final.fit_predict(X)
         centroidler = kmeans_final.cluster_centers_
 
-    # Her küme için kendi üyeleri arasından centroid'e Öklid mesafesi en yakın ili seç
     ham_merkezler: List[Dict[str, Any]] = []
     for kume_id in range(k_kullanilan):
         uye_indeksler = np.where(etiketler == kume_id)[0]
@@ -538,7 +511,6 @@ def dinamik_kmeans_ve_dirsek(
         for idx in uye_indeksler:
             lat, lon = X[idx]
             dist = math.sqrt((centroid[0] - lat) ** 2 + (centroid[1] - lon) ** 2)
-            # Eşit mesafe halinde deterministik alfabetik seçim
             if dist < en_kucuk_dist - 1e-12 or (
                 abs(dist - en_kucuk_dist) <= 1e-12
                 and (en_yakin_idx is None or sehirler[idx] < sehirler[en_yakin_idx])
@@ -562,7 +534,6 @@ def dinamik_kmeans_ve_dirsek(
             }
         )
 
-    # Deterministik sıralama ve kodlama
     ham_merkezler.sort(key=lambda d: (-d["Küme_Boyutu"], d["İl"]))
     aday_isleme_merkezleri: List[Dict[str, Any]] = []
     for sira, merkez in enumerate(ham_merkezler, start=1):
@@ -589,20 +560,11 @@ def dinamik_minimax_p_center(
 ) -> Dict[str, Any]:
     """
     K-Means'ten dinamik olarak üretilen k adet İşleme Merkezi üzerinde
-    Hakimi (1964; 1965) kesin p-Center (Minimax) optimizasyonunu yalnızca
-    standart Python (`itertools.combinations`) ve `numpy` kullanarak çözer.
-
-    Amaç: k adet işleme merkezi arasındaki ikili Öklid mesafe matrisi üzerinde,
-    her işleme merkezinin kendisine en yakın seçili p tesise olan maksimum
-    mesafesini (Z) minimize eden kesin optimum kombinasyonu bulmak (min Z).
-    (p-Median olan toplam mesafe minimizasyonu ile karıştırılmaz; yalnızca
-    birebir aynı optimal Z* değerini veren kombinasyonlar arasında deterministik
-    eşitlik kırıcı uygulanır.)
+    Hakimi (1964; 1965) kesin p-Center (Minimax) optimizasyonunu çözer.
     """
     if not isleme_merkezleri:
         raise ValueError("Minimax (p-Center) için en az 1 aday işleme merkezi gereklidir.")
 
-    # Tekrarlı aday varsa güvenli şekilde tekilleştir
     adaylar: List[Dict[str, Any]] = []
     gorulen: set = set()
     for m in isleme_merkezleri:
@@ -627,7 +589,6 @@ def dinamik_minimax_p_center(
         raise ValueError("Seçilecek tesis sayısı (p) en az 1 olmalıdır.")
     p_eff = min(p_istenen, k)
 
-    # Dinamik k x k ikili Öklid mesafe matrisi ((Lat, Lon) koordinatları üzerinden)
     iller = [a["İl"] for a in adaylar]
     coords = np.array([[a["Lat"], a["Lon"]] for a in adaylar], dtype=float)
     fark = coords[:, np.newaxis, :] - coords[np.newaxis, :, :]
@@ -637,7 +598,6 @@ def dinamik_minimax_p_center(
         np.round(dist_mat, 4), index=iller, columns=iller
     )
 
-    # Kesin (exact) p-Center araması: tüm C(k, p_eff) kombinasyonları tara
     en_iyi_kombinasyon: Optional[Tuple[int, ...]] = None
     en_iyi_z = float("inf")
     en_iyi_toplam = float("inf")
@@ -655,7 +615,6 @@ def dinamik_minimax_p_center(
             en_iyi_isim_anahtari = isim_anahtari
             en_iyi_kombinasyon = comb
         elif abs(z_degeri - en_iyi_z) <= 1e-12:
-            # Z* optimalitesini bozmadan deterministik eşitlik kırıcı
             if toplam_mesafe < en_iyi_toplam - 1e-12 or (
                 abs(toplam_mesafe - en_iyi_toplam) <= 1e-12
                 and (en_iyi_isim_anahtari is None or isim_anahtari < en_iyi_isim_anahtari)
@@ -670,7 +629,6 @@ def dinamik_minimax_p_center(
 
     secilen_indeksler = list(en_iyi_kombinasyon)
 
-    # Her işleme merkezinin kendisine en yakın seçili tesise atanması ve Z doğrulaması
     atamalar: List[Dict[str, Any]] = []
     gercek_max_oklid = 0.0
     gercek_max_km = 0.0
@@ -772,10 +730,8 @@ TEZ_PAZAR_KOORDINATLARI: List[Tuple[float, float]] = [
     (40.1828, 29.0667),  # Bursa (Merkez)
     (40.8167, 29.3000),  # İstanbul (Tuzla)
 ]
-# Ulusal 5 dönem talep büyüme profili (DE sayfası yoksa oransal dağılım için)
 _TEZ_DONEM_DAGILIM_PAYI: List[float] = [0.009941, 0.022687, 0.123080, 0.282528, 0.561764]
 
-# Modül 2 arayüz varsayılanları (What-If oransal ölçekleme referansı)
 _UI_VARSAYILAN_REFERANS: Dict[str, float] = {
     "cap_j": 100000.0,
     "cap_k": 100000.0,
@@ -876,7 +832,6 @@ def _tez_varsayilan_parametreler() -> Dict[str, Any]:
             [3.0, 3.89, 4.74, 5.59, 6.43],
             [1.3, 1.68, 2.05, 2.42, 2.79],
         ],
-        # P[s][b][t] — P_Guncel (3 pazar x 2 batarya tipi x 5 dönem)
         "P": [
             [
                 [62.50, 76.25, 89.975, 103.47125, 115.8878125],
@@ -900,7 +855,6 @@ def _tez_varsayilan_parametreler() -> Dict[str, Any]:
 
 
 def _excel_matris_oku(xl: pd.ExcelFile, sayfa: str, satir: int, sutun: int) -> Optional[np.ndarray]:
-    """Başlıksız Excel parametre sayfasını güvenli şekilde float matris olarak okur."""
     if sayfa not in xl.sheet_names:
         return None
     try:
@@ -914,7 +868,6 @@ def _excel_matris_oku(xl: pd.ExcelFile, sayfa: str, satir: int, sutun: int) -> O
 
 
 def _excel_mesafe_sozlugu_oku(xl: pd.ExcelFile, sayfa: str) -> Dict[Tuple[str, str], float]:
-    """Mesafe sayfasını normalize edilmiş (kaynak_il, hedef_il) -> km sözlüğüne dönüştürür."""
     sonuc: Dict[Tuple[str, str], float] = {}
     if sayfa not in xl.sheet_names:
         return sonuc
@@ -939,7 +892,6 @@ def _excel_mesafe_sozlugu_oku(xl: pd.ExcelFile, sayfa: str) -> Dict[Tuple[str, s
 
 
 def _excel_pazar_mesafe_oku(xl: pd.ExcelFile, sayfa: str = "mesafe dist_ls") -> Dict[Tuple[str, int], float]:
-    """mesafe dist_ls sayfasını (il, pazar_indeks) -> km sözlüğüne dönüştürür."""
     sonuc: Dict[Tuple[str, int], float] = {}
     if sayfa not in xl.sheet_names:
         return sonuc
@@ -967,8 +919,6 @@ def tez_milp_parametrelerini_yukle(
 ) -> Dict[str, Any]:
     """
     `seminerveriler_son.xlsx` dosyasındaki 5 dönemli tez parametrelerini okur.
-    Dosya veya herhangi bir sayfa eksikse aynı tez varsayılan değerlerine güvenli
-    şekilde geri döner (`try-except` korumalı, göreli yol destekli).
     """
     veri = _tez_varsayilan_parametreler()
 
@@ -990,7 +940,6 @@ def tez_milp_parametrelerini_yukle(
 
     veri["kaynak_excel_okundu"] = True
 
-    # Vektör / matris parametreleri
     for anahtar, sayfa, r, c in [
         ("H", "H", 2, 1),
         ("G", "G", 2, 1),
@@ -1053,7 +1002,6 @@ def tez_milp_parametrelerini_yukle(
         if mat is not None:
             veri[anahtar] = [float(mat[0, 0]), float(mat[0, 1])]
 
-    # İkinci ömür pazar gelirleri P[s][b][t] (öncelik P_Guncel, yedek pazar geliri)
     p_mat = _excel_matris_oku(xl, "P_Guncel", 6, 5)
     if p_mat is not None:
         veri["P"] = [
@@ -1073,7 +1021,6 @@ def tez_milp_parametrelerini_yukle(
         except Exception:
             pass
 
-    # DE[il, b, t] — Koordinatlar plaka sırasına (81 il x 2 batarya tipi = 162 satır) göre eşleme
     if "DE" in xl.sheet_names and "Koordinatlar" in xl.sheet_names:
         try:
             df_koord = pd.read_excel(xl, sheet_name="Koordinatlar")
@@ -1093,7 +1040,6 @@ def tez_milp_parametrelerini_yukle(
         except Exception:
             pass
 
-    # Sayfa1 baz EV dağılımı (kullanıcı farklı yıl EV verisi yüklediğinde ölçek referansı)
     if "Sayfa1" in xl.sheet_names:
         try:
             df_s1 = pd.read_excel(xl, sheet_name="Sayfa1")
@@ -1108,7 +1054,6 @@ def tez_milp_parametrelerini_yukle(
         except Exception:
             pass
 
-    # Mesafe matrisleri
     veri["mesafe_ij"] = _excel_mesafe_sozlugu_oku(xl, "mesafe dist_ij")
     veri["mesafe_jk"] = _excel_mesafe_sozlugu_oku(xl, "mesafe dist_jk")
     veri["mesafe_kl"] = _excel_mesafe_sozlugu_oku(xl, "mesafe dist_kl")
@@ -1123,7 +1068,6 @@ def _mesafe_getir(
     il2: str,
     excel_sozluk: Dict[Tuple[str, str], float],
 ) -> float:
-    """Excel mesafe matrisinden mesafeyi alır; çift yoksa Haversine (km) hesaplar."""
     if il1 == il2:
         return 0.0
     if (il1, il2) in excel_sozluk:
@@ -1140,7 +1084,6 @@ def _pazar_mesafe_getir(
     s_idx: int,
     excel_ls: Dict[Tuple[str, int], float],
 ) -> float:
-    """İkinci Ömür tesisi -> Pazar mesafesini (km) Excel'den veya Haversine ile döndürür."""
     if (il, s_idx) in excel_ls:
         return float(excel_ls[(il, s_idx)])
     if il in IL_KOORDINATLARI and 0 <= s_idx < len(TEZ_PAZAR_KOORDINATLARI):
@@ -1161,7 +1104,7 @@ class _LineerModelKurucu:
         self.ub: List[float] = []
         self.binary: List[bool] = []
         self.integer: List[bool] = []
-        self.obj: List[float] = []  # Maksimizasyon katsayısı
+        self.obj: List[float] = []
         self._satir_idx: List[int] = []
         self._sutun_idx: List[int] = []
         self._degerler: List[float] = []
@@ -1210,7 +1153,6 @@ class _LineerModelKurucu:
 
     @staticmethod
     def _cbc_log_cozumle(log_metni: str) -> Dict[str, Any]:
-        """CBC log çıktısından süre dolumu, incumbent varlığı ve optimality gap (%) bilgisini çıkarır."""
         bilgi: Dict[str, Any] = {
             "sure_doldu": False,
             "incumbent_var": False,
@@ -1279,7 +1221,6 @@ class _LineerModelKurucu:
         n_var = len(self.adlar)
         n_con = self._kisit_sayisi
 
-        # Maksimizasyon -> -obj minimizasyonu
         c = -np.asarray(self.obj, dtype=float)
         integrality = np.asarray([1 if i else 0 for i in self.integer], dtype=int)
         bounds = Bounds(
@@ -1309,7 +1250,6 @@ class _LineerModelKurucu:
         )
         cpu_suresi = round(max(0.0, float(time.perf_counter() - baslangic)), 4)
 
-        # Optimality gap yüzdesi (%)
         gap_yuzde: Optional[float] = None
         raw_gap = getattr(res, "mip_gap", None)
         if raw_gap is not None:
@@ -1443,7 +1383,6 @@ class _LineerModelKurucu:
             self.obj[idx] * pulp_vars[idx] for idx in range(n_var) if abs(self.obj[idx]) > 1e-15
         )
 
-        # Kısıtları satır bazında topla
         satirlar: Dict[int, List[Tuple[int, float]]] = {}
         for r, c, val in zip(self._satir_idx, self._sutun_idx, self._degerler):
             satirlar.setdefault(r, []).append((c, val))
@@ -1589,7 +1528,6 @@ class _LineerModelKurucu:
 
 
 def _ui_olcek_hesapla(params: Dict[str, Any], anahtar: str) -> float:
-    """Kullanıcı senaryo parametresini arayüz varsayılanına göre oransal ölçekler."""
     if anahtar not in params or params[anahtar] is None:
         return 1.0
     ref = _UI_VARSAYILAN_REFERANS.get(anahtar, 0.0)
@@ -1603,12 +1541,6 @@ def _de_matrisi_olustur(
     params: Dict[str, Any],
     tez_veri: Dict[str, Any],
 ) -> Dict[Tuple[str, int, int], float]:
-    """
-    5 dönemlik DE[i, b, t] talep matrisini oluşturur.
-    - Excel `DE` sayfası varsa baz senaryoda birebir kullanılır.
-    - Kullanıcı farklı bir EV veri seti yüklediyse veya `binek_payi` oranını
-      değiştirdiyse talep tüm dönemlere oransal olarak yansıtılır.
-    """
     de_excel: Dict[Tuple[str, int, int], float] = tez_veri.get("DE_excel", {})
     ev_data_raw: Dict[str, float] = params.get("ev_data", {}) or {}
     ev_data: Dict[str, float] = {
@@ -1622,7 +1554,6 @@ def _de_matrisi_olustur(
     binek_degisti = binek_payi_ui is not None and abs(float(binek_payi_ui) - 95.0) > 1e-6
     binek_orani = float(binek_payi_ui) / 100.0 if binek_payi_ui is not None else 0.95
 
-    # Kullanıcı özel bir EV veri seti mi yükledi kontrolü
     farkli_ev_verisi = False
     if ev_data and baz_ev:
         toplam_yeni = sum(ev_data.values())
@@ -1659,15 +1590,8 @@ def _de_matrisi_olustur(
 def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Tezdeki 5 dönemli (T = [0..4]), stoklu (I1..I4) ve kâr maksimizasyonlu tam
-    tersine lojistik MILP modelini çözer.
-
-    Çözücü stratejisi:
-    - Varsayılan ('auto'): Önce SciPy `scipy.optimize.milp` (HiGHS) ile hızlı ve
-      PuLP sürüm uyumsuzluklarından bağımsız çözer; SciPy erişilemezse PuLP
-      (2.x/3.x/4.x uyumlu CBC) çözücüsüne otomatik geçer.
-    - Dönüş sözlüğü hem 5 Yıllık Genel Özet (`genel_ozet`), hem dönem bazlı
-      ayrıntılar (`donemler[1]..donemler[5]`), hem de mevcut Modül 2 ekranıyla
-      uyumlu üst düzey anahtarları içerir.
+    tersine lojistik MILP modelini Big-M kullanmadan ve stok değişkenleri sürekli
+    (akış korunumundan otomatik tamsayı) tanımlı olacak şekilde hızlı çözer.
     """
     fonk_baslangic = time.perf_counter()
     tez = tez_milp_parametrelerini_yukle(params.get("excel_yolu"))
@@ -1678,7 +1602,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     S = [0, 1, 2]
     pazar_adlari = list(tez["pazar_adlari"])
 
-    # Küme listelerini normalize ve tekil hale getir
     def _tekil_iller(liste: Sequence[str]) -> List[str]:
         sonuc: List[str] = []
         for x in liste:
@@ -1730,7 +1653,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     H = [float(tez["H"][0]), float(tez["H"][1])]
     G = [float(tez["G"][0]), float(tez["G"][1])]  # kg / hücre
 
-    # Oran parametreleri (kullanıcı doğrudan değiştirebilir)
     if params.get("gamma") is not None:
         g_val = float(params["gamma"]) / 100.0
         Gama = [[g_val for _ in T] for _ in range(2)]
@@ -1750,7 +1672,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     CR = [float(x) for x in tez["CR"]]
     RR = [float(x) for x in tez["RR"]]
 
-    # Kapasiteler (What-If oransal ölçekleme, ağırlık birimi kg)
     s_cap_j = _ui_olcek_hesapla(params, "cap_j")
     s_cap_k = _ui_olcek_hesapla(params, "cap_k")
     s_cap_l = _ui_olcek_hesapla(params, "cap_l")
@@ -1761,7 +1682,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     Cap_l = {l: float(tez["Cap_l_base"]) * s_cap_l for l in L}
     Cap_m = {(m, b): float(tez["Cap_m_base"][b]) * s_cap_m for m in M for b in range(2)}
 
-    # Yıllık eşdeğer sabit tesis maliyetleri
     s_fj = _ui_olcek_hesapla(params, "fj")
     s_fk = _ui_olcek_hesapla(params, "fk")
     s_fl = _ui_olcek_hesapla(params, "fl")
@@ -1772,7 +1692,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     fl = {(l, t): float(tez["fl_t"][t]) * s_fl for l in L for t in T}
     fm = {(m, t): float(tez["fm_t"][t]) * s_fm for m in M for t in T}
 
-    # Birim işlem, taşıma, bertaraf, stok maliyetleri
     s_ct1 = _ui_olcek_hesapla(params, "c3_tasima")
     s_ct2 = _ui_olcek_hesapla(params, "c4_tasima")
     s_ck0 = _ui_olcek_hesapla(params, "c1_binek")
@@ -1798,7 +1717,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     CS2 = [[float(tez["CS2"][b][t]) for t in T] for b in range(2)]
     CB = [[float(tez["CB"][b][t]) * s_cb for t in T] for b in range(2)]
 
-    # Gelir parametreleri (Hammadde REV[n,t] ve İkinci Ömür P[s,b,t])
     s_rev = {
         0: _ui_olcek_hesapla(params, "rev_kobalt"),
         1: _ui_olcek_hesapla(params, "rev_lityum"),
@@ -1813,13 +1731,11 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         for s in S
     ]
 
-    # Başlangıç stokları
     I1_0 = {(j, b): float(tez["I1_0_base"][b]) for j in J for b in range(2)}
     I2_0 = {(k, b): float(tez["I2_0_base"][b]) for k in K for b in range(2)}
     I3_0 = {(k, b): float(tez["I3_0_base"][b]) for k in K for b in range(2)}
     I4_0 = {(l, b): float(tez["I4_0_base"][b]) for l in L for b in range(2)}
 
-    # Mesafe matrisleri (km)
     d_ij = {(i, j): _mesafe_getir(i, j, tez["mesafe_ij"]) for i in I for j in J}
     d_jk = {(j, k): _mesafe_getir(j, k, tez["mesafe_jk"]) for j in J for k in K}
     d_kl = {(k, l): _mesafe_getir(k, l, tez["mesafe_kl"]) for k in K for l in L}
@@ -1835,7 +1751,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     x3 = {(l, t): kurucu.degisken_ekle(f"x3_{l}_{t}", binary=True, obj=-fl[(l, t)]) for l in L for t in T}
     x4 = {(m, t): kurucu.degisken_ekle(f"x4_{m}_{t}", binary=True, obj=-fm[(m, t)]) for m in M for t in T}
 
-    # 2. Atama (sigma) ve Toplama (Z) — yalnızca toplanabilir talebi > 0 olan (i,b,t) için
+    # 2. Atama (sigma) ve Toplama (Z)
     aktif_ibt = [
         (i, b, t)
         for i in I
@@ -1910,20 +1826,22 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     # 4. Dönemler arası stok değişkenleri (I1..I4)
+    # Tamsayı akış ve başlangıç stoklarının lineer kombinasyonu olduğu için sürekli tanımlanır;
+    # çözücü dallanma ağacını hafifletir ve matematiksel olarak birebir tam sayı değer alır.
     I1 = {
-        (j, b, t): kurucu.degisken_ekle(f"I1_{j}_{b}_{t}", lb=0.0, integer=True, obj=-CS1[b][t])
+        (j, b, t): kurucu.degisken_ekle(f"I1_{j}_{b}_{t}", lb=0.0, obj=-CS1[b][t])
         for j in J for b in range(2) for t in T
     }
     I2 = {
-        (k, b, t): kurucu.degisken_ekle(f"I2_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CS1[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"I2_{k}_{b}_{t}", lb=0.0, obj=-CS1[b][t])
         for k in K for b in range(2) for t in T
     }
     I3 = {
-        (k, b, t): kurucu.degisken_ekle(f"I3_{k}_{b}_{t}", lb=0.0, integer=True, obj=-CS2[b][t])
+        (k, b, t): kurucu.degisken_ekle(f"I3_{k}_{b}_{t}", lb=0.0, obj=-CS2[b][t])
         for k in K for b in range(2) for t in T
     }
     I4 = {
-        (l, b, t): kurucu.degisken_ekle(f"I4_{l}_{b}_{t}", lb=0.0, integer=True, obj=-CS2[b][t])
+        (l, b, t): kurucu.degisken_ekle(f"I4_{l}_{b}_{t}", lb=0.0, obj=-CS2[b][t])
         for l in L for b in range(2) for t in T
     }
 
@@ -1944,7 +1862,7 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         kurucu.kisit_ekle([(x3[(l, t)], 1.0) for l in L], ub=1.0)
         kurucu.kisit_ekle([(x4[(m, t)], 1.0) for m in M], ub=1.0)
 
-    # K3: İl atamaları ve toplanan batarya miktarı (yukarı yuvarlama ve bölünebilir atama)
+    # K3: İl atamaları ve toplanan batarya miktarı
     aktif_j_map: Dict[Tuple[str, int, int], List[str]] = {}
     for i, b, t in aktif_ibt:
         talep_mik = float(math.ceil(DE[(i, b, t)] * Gama[b][t]))
@@ -1963,7 +1881,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         for b in range(2):
             for t in T:
                 i_list = aktif_j_map.get((j, b, t), [])
-                # I1[t] - I1[t-1] - sum_i Z + sum_k W1 == 0
                 terimler_denge = [(I1[(j, b, t)], 1.0)]
                 terimler_denge.extend((Z[(i, j, b, t)], -1.0) for i in i_list)
                 terimler_denge.extend((W1[(j, k, b, t)], 1.0) for k in K)
@@ -1982,14 +1899,9 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     terimler_cap.append((I1[(j, b, t - 1)], 1.0))
                     kurucu.kisit_ekle(terimler_cap, ub=0.0)
 
-    # K5: İşleme merkezi batarya stoğu (I2), söküm kapasitesi (Cap_k), hücre stoğu (I3) ve SoH oranları
-    toplam_batarya_ust = [
-        max(1.0, sum(DE[(i, b, t)] * Gama[b][t] for i in I for t in T) + sum(I1_0[(j, b)] for j in J))
-        for b in range(2)
-    ]
+    # K5: İşleme merkezi batarya stoğu (I2), söküm/giriş kapasitesi (Cap_k), hücre stoğu (I3) ve SoH oranları
     for k in K:
         for b in range(2):
-            big_m_w1 = max(Cap_k[(k, b)], toplam_batarya_ust[b])
             for t in T:
                 # I2[t] - I2[t-1] - sum_j W1 + beta == 0
                 terimler_i2 = [(I2[(k, b, t)], 1.0), (beta[(k, b, t)], 1.0)]
@@ -2000,11 +1912,16 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     terimler_i2.append((I2[(k, b, t - 1)], -1.0))
                     kurucu.kisit_ekle(terimler_i2, lb=0.0, ub=0.0)
 
-                # Kapasite ve tesis aktivasyon bağı
-                kurucu.kisit_ekle([(beta[(k, b, t)], 1.0), (x2[(k, t)], -Cap_k[(k, b)])], ub=0.0)
-                terimler_w1_bag = [(W1[(j, k, b, t)], 1.0) for j in J]
-                terimler_w1_bag.append((x2[(k, t)], -big_m_w1))
-                kurucu.kisit_ekle(terimler_w1_bag, ub=0.0)
+                # Big-M gerektirmeyen doğrudan giriş ve söküm kapasite kısıtı:
+                # I2_prev + sum_j W1 <= Cap_k * x2[k,t]
+                # (x2[k,t] = 0 iken girişi engeller, x2[k,t] = 1 iken beta <= I2_prev + sum_j W1 <= Cap_k sağlar)
+                terimler_cap_k = [(W1[(j, k, b, t)], 1.0) for j in J]
+                terimler_cap_k.append((x2[(k, t)], -Cap_k[(k, b)]))
+                if t == 0:
+                    kurucu.kisit_ekle(terimler_cap_k, ub=-I2_0[(k, b)])
+                else:
+                    terimler_cap_k.append((I2[(k, b, t - 1)], 1.0))
+                    kurucu.kisit_ekle(terimler_cap_k, ub=0.0)
 
                 # Hücre stok dengesi: I3[t] - I3[t-1] - H*beta + sum_l W2 + sum_m W3 + W4 == 0
                 terimler_i3 = [
@@ -2021,7 +1938,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     kurucu.kisit_ekle(terimler_i3, lb=0.0, ub=0.0)
 
                 # Kalite (SoH) akış kısıtları (avail = I3_prev + H*beta)
-                # sum_m W3 <= R1 * avail
                 t_r1 = [(W3[(k, m, b, t)], 1.0) for m in M]
                 t_r1.append((beta[(k, b, t)], -R1[b] * H[b]))
                 if t == 0:
@@ -2030,7 +1946,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     t_r1.append((I3[(k, b, t - 1)], -R1[b]))
                     kurucu.kisit_ekle(t_r1, ub=0.0)
 
-                # sum_l W2 <= R2 * avail
                 t_r2 = [(W2[(k, l, b, t)], 1.0) for l in L]
                 t_r2.append((beta[(k, b, t)], -R2[b] * H[b]))
                 if t == 0:
@@ -2039,7 +1954,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     t_r2.append((I3[(k, b, t - 1)], -R2[b]))
                     kurucu.kisit_ekle(t_r2, ub=0.0)
 
-                # W4 <= R3 * avail (bertaraf üst sınırı)
                 t_r3 = [(W4[(k, b, t)], 1.0), (beta[(k, b, t)], -R3[b] * H[b])]
                 if t == 0:
                     kurucu.kisit_ekle(t_r3, ub=R3[b] * I3_0[(k, b)])
@@ -2047,11 +1961,10 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     t_r3.append((I3[(k, b, t - 1)], -R3[b]))
                     kurucu.kisit_ekle(t_r3, ub=0.0)
 
-    # K6: İkinci Ömür merkezi (L) alt işlemler (Wrep, Wrem, Wreu), ağırlık (theta, kg), kapasite ve stok (I4)
+    # K6: İkinci Ömür merkezi (L) alt işlemler, ağırlık (theta, kg), kapasite ve stok (I4)
     for l in L:
         for t in T:
             for b in range(2):
-                # Toplam hücre korunumu: Wrep + Wrem + Wreu == sum_k W2
                 terim_korunum = [
                     (Wrep[(l, b, t)], 1.0),
                     (Wrem[(l, b, t)], 1.0),
@@ -2059,7 +1972,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                 ] + [(W2[(k, l, b, t)], -1.0) for k in K]
                 kurucu.kisit_ekle(terim_korunum, lb=0.0, ub=0.0)
 
-                # Oran kısıtları (±1 hücre yuvarlama toleransı)
                 for var_alt, oran in [
                     (Wrep[(l, b, t)], R21[b]),
                     (Wrem[(l, b, t)], R22[b]),
@@ -2068,11 +1980,9 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     terim_alt = [(var_alt, 1.0)] + [(W2[(k, l, b, t)], -oran) for k in K]
                     kurucu.kisit_ekle(terim_alt, lb=-1.0, ub=1.0)
 
-                # theta[l,b,t] == G[b] * sum_k W2[k,l,b,t] (kg)
                 terim_th = [(theta[(l, b, t)], 1.0)] + [(W2[(k, l, b, t)], -G[b]) for k in K]
                 kurucu.kisit_ekle(terim_th, lb=0.0, ub=0.0)
 
-                # Stok dengesi: I4[t] - I4[t-1] - sum_k W2 + sum_s V == 0
                 terim_i4 = [(I4[(l, b, t)], 1.0)]
                 terim_i4.extend((W2[(k, l, b, t)], -1.0) for k in K)
                 terim_i4.extend((V[(l, s, b, t)], 1.0) for s in S)
@@ -2082,7 +1992,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                     terim_i4.append((I4[(l, b, t - 1)], -1.0))
                     kurucu.kisit_ekle(terim_i4, lb=0.0, ub=0.0)
 
-            # Kapasite (kg): sum_b theta[l,b,t] <= Cap_l[l] * x3[l,t]
             kurucu.kisit_ekle(
                 [(theta[(l, 0, t)], 1.0), (theta[(l, 1, t)], 1.0), (x3[(l, t)], -Cap_l[l])],
                 ub=0.0,
@@ -2092,7 +2001,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     for m in M:
         for t in T:
             for b in range(2):
-                # mu[m,b,t] == G[b] * sum_k W3[k,m,b,t] (kg)
                 terim_mu = [(mu[(m, b, t)], 1.0)] + [(W3[(k, m, b, t)], -G[b]) for k in K]
                 kurucu.kisit_ekle(terim_mu, lb=0.0, ub=0.0)
                 kurucu.kisit_ekle([(mu[(m, b, t)], 1.0), (x4[(m, t)], -Cap_m[(m, b)])], ub=0.0)
@@ -2210,7 +2118,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     for t in T:
         t_no = t + 1
 
-        # Tesis durumları
         x1_t = {j: _bin(x1[(j, t)]) for j in J}
         x2_t = {k: _bin(x2[(k, t)]) for k in K}
         x3_t = {l: _bin(x3[(l, t)]) for l in L}
@@ -2221,7 +2128,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         yeni_x3 = [l for l in L if x3_t[l] == 1 and (t == 0 or _bin(x3[(l, t - 1)]) == 0)]
         yeni_x4 = [m for m in M if x4_t[m] == 1 and (t == 0 or _bin(x4[(m, t - 1)]) == 0)]
 
-        # Dönem gelirleri
         gelir_hammadde_t = sum(
             REV[n_idx][t] * _val(delta[(m, n_idx, t)])
             for m in M for n_idx in range(len(N))
@@ -2231,7 +2137,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
             for l in L for s in S for b in range(2)
         )
 
-        # Dönem maliyetleri
         mal_sabit_t = (
             sum(f[(j, t)] * x1_t[j] for j in J)
             + sum(fk[(k, t)] * x2_t[k] for k in K)
@@ -2322,7 +2227,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         toplam_maliyet_kalem["Bertaraf Maliyeti"] += mal_bertaraf_t
         toplam_maliyet_kalem["Stok Tutma Maliyeti"] += mal_stok_t
 
-        # Dönem detay tabloları
         z_t: List[Dict[str, Any]] = []
         for (i, b, t2) in aktif_ibt:
             if t2 != t:
@@ -2530,7 +2434,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     toplam_maliyet = sum(toplam_maliyet_kalem.values())
     toplam_net_kar = toplam_gelir - toplam_maliyet
 
-    # 5 dönem sonundaki aktif tesisler (monotonluk nedeniyle 5 yılda açılan tüm tesisler)
     x_j_son = dict(donemler_cikti[5]["x1"])
     x_k_son = dict(donemler_cikti[5]["x2"])
     x_l_son = dict(donemler_cikti[5]["x3"])
@@ -2551,7 +2454,6 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         },
     }
 
-    # Mevcut Modül 2 grafiği ve tablosuyla uyumlu birleşik gelir(+)/maliyet(-) kırılımı
     birlesik_kalemler = {
         "Hammadde Satış Geliri (+)": round(toplam_gelir_kalem["Hammadde Satış Geliri"], 2),
         "İkinci Ömür Pazar Geliri (+)": round(toplam_gelir_kalem["İkinci Ömür Pazar Geliri"], 2),
@@ -2596,4 +2498,3 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         "theta_mb": tum_mu_rows,
         "theta_mn": tum_delta_rows,
     }
-
