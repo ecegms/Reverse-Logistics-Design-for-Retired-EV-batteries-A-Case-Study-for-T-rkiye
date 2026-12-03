@@ -702,20 +702,26 @@ def enflasyon_carpanlari_hesapla(
     return carpanlar
 
 
-# Modül 2 arayüz varsayılanları (Tablo 5.4 kapasite ve güncel inşa maliyeti referansları)
+# Modül 2 arayüz varsayılanları (güncel literatür kapasite, inşa ve birim maliyet referansları)
 _UI_VARSAYILAN_REFERANS: Dict[str, float] = {
-    "cap_j": 1750.0,     # Meraj vd. (2024): 1.500 - 2.000 adet batarya
-    "cap_k": 600.0,      # Meraj vd. (2024): 500 - 700 adet batarya
-    "cap_l": 450.0,      # Yin vd. (2025): 350 - 525 ton (model içinde kg'a çevrilir)
-    "cap_m": 1000.0,     # Wang vd. (2024): 1.000 ton (model içinde kg'a çevrilir)
-    "fj": 50000.0,       # Toplama İnşa ($) - baz
-    "fk": 80000.0,       # İşleme İnşa ($) - baz
-    "fl": 130000.0,      # İkinci Ömür İnşa ($) - baz
-    "fm": 90000.0,       # Geri Dönüşüm İnşa ($) - baz
-    "c3_tasima": 8.0,
-    "c4_tasima": 0.08,
-    "c1_binek": 350.0,
-    "c1_agir": 3200.0,
+    "cap_j": 500000.0,              # Wang vd. (2023) — JEM, Tablo 5: 500.000 adet/yıl
+    "cap_k": 1080000.0,             # Wang vd. (2023) — JEM, Tablo 5: 1.080.000 adet/yıl
+    "cap_l": 525.0,                 # Yin vd. (2025): 525 ton/yıl (model içinde 525.000 kg)
+    "cap_m": 1000.0,                # Wang vd. (2024): 1.000 ton/yıl (model içinde 1.000.000 kg)
+    "fj": 50000.0,                  # Toplama İnşa ($) - 1. yıl baz
+    "fk": 80000.0,                  # İşleme İnşa ($) - 1. yıl baz
+    "fl": 130000.0,                 # İkinci Ömür İnşa ($) - 1. yıl baz
+    "fm": 90000.0,                  # Geri Dönüşüm İnşa ($) - 1. yıl baz
+    "cj_toplama": 8.30,             # Toplama birim işlem maliyeti (CJ): 8.30 $/hücre (Wang vd., 2020)
+    "c1_binek": 350.0,              # İşleme birim işlem maliyeti (CK - Binek): 350.0 $/batarya (Wang vd., 2020)
+    "c1_agir": 3200.0,              # İşleme birim işlem maliyeti (CK - Ağır): 3200.0 $/batarya (Wang vd., 2020)
+    "cl1_yeniden_kullanim": 62.30,  # Farklı amaçlarla yeniden kullanım (CL1): 62.30 $/hücre (Han vd., 2025)
+    "cl2_yeniden_imalat": 20.50,    # Yeniden imalat (CL2): 20.50 $/hücre (Wang vd., 2020)
+    "cl3_dogrudan": 0.20,           # Doğrudan yeniden kullanım (CL3): 0.20 $/hücre (Li vd., 2018)
+    "rec_binek": 5.085,             # Geri dönüşüm birim işlem maliyeti (REC - Binek): 5.085 $/kg (Han vd., 2025)
+    "rec_agir": 450.0,              # Geri dönüşüm birim işlem maliyeti (REC - Ağır): 450.0 $/kg (Han vd., 2025)
+    "c3_tasima": 8.0,               # Birim taşıma maliyeti - Batarya (CT1): 8.0 $/km (Wang vd., 2020)
+    "c4_tasima": 0.08,              # Birim taşıma maliyeti - Hücre (CT2): 0.08 $/km (Wang vd., 2020)
     "c5_bertaraf": 5.0,
     "rev_kobalt": 50.0,
     "rev_lityum": 1.5,
@@ -758,20 +764,20 @@ def _tez_varsayilan_parametreler() -> Dict[str, Any]:
         "fk_t": _seri(80000.0),
         "fl_t": _seri(130000.0),
         "fm_t": _seri(90000.0),
-        # Kapasiteler (Tablo 5.4 — ağırlık birimi kg: 450 ton = 450.000 kg, 1000 ton = 1.000.000 kg)
-        "Cap_j_base": [1750.0, 1750.0],
-        "Cap_k_base": [600.0, 600.0],
-        "Cap_l_base": 450000.0,
+        # Kapasiteler (Wang vd. 2023, Yin vd. 2025, Wang vd. 2024; ağırlık birimi kg)
+        "Cap_j_base": [500000.0, 500000.0],
+        "Cap_k_base": [1080000.0, 1080000.0],
+        "Cap_l_base": 525000.0,
         "Cap_m_base": [1000000.0, 1000000.0],
-        # Birim maliyetler (1. yıldan itibaren bileşik enflasyonlu)
-        "CJ": [_seri(60.0), _seri(60.0)],
-        "CK": [_seri(172.0), _seri(172.0)],
-        "CL1": [_seri(1.50), _seri(1.50)],
-        "CL2": [_seri(1.50), _seri(1.50)],
-        "CL3": [_seri(1.50), _seri(1.50)],
-        "REC": [_seri(0.77), _seri(0.77)],
-        "CT1": [_seri(2.33), _seri(2.33)],
-        "CT2": [_seri(0.05), _seri(0.05)],
+        # Birim işlem ve taşıma maliyetleri (1. yıldan itibaren bileşik enflasyonlu)
+        "CJ": [_seri(8.30), _seri(8.30)],
+        "CK": [_seri(350.0), _seri(3200.0)],
+        "CL1": [_seri(62.30), _seri(62.30)],
+        "CL2": [_seri(20.50), _seri(20.50)],
+        "CL3": [_seri(0.20), _seri(0.20)],
+        "REC": [_seri(5.085), _seri(450.0)],
+        "CT1": [_seri(8.0), _seri(8.0)],
+        "CT2": [_seri(0.08), _seri(0.08)],
         "CS1": [_seri(600.0), _seri(600.0)],
         "CS2": [_seri(6.25), _seri(0.60)],
         "CB": [_seri(2.50), _seri(0.25)],
@@ -912,15 +918,10 @@ def tez_milp_parametrelerini_yukle(
         if mat is not None:
             veri[anahtar] = [float(x) for x in mat[:, 0]]
 
+    # Birim işlem ve taşıma maliyetleri (CJ, CK, CL1..CL3, REC, CT1, CT2) güncel literatür
+    # baz değerleri + 1. yıldan bileşik enflasyonla _tez_varsayilan_parametreler()'den gelir;
+    # stok ve bertaraf maliyetleri (CS1, CS2, CB) Excel'den okunup enflasyonla güncellenir.
     for anahtar, sayfa in [
-        ("CJ", "CJ"),
-        ("CK", "CK"),
-        ("CL1", "CL1"),
-        ("CL2", "CL2"),
-        ("CL3", "CL3"),
-        ("REC", "REC"),
-        ("CT1", "CT1"),
-        ("CT2", "CT2"),
         ("CS1", "CS1"),
         ("CS2", "CS2"),
         ("CB", "CB"),
@@ -1603,49 +1604,67 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
     CR = [float(x) for x in tez["CR"]]
     RR = [float(x) for x in tez["RR"]]
 
-    # Kapasiteler (Tablo 5.4; L ve M kullanıcı girişi ton -> kg)
-    s_cap_j = _ui_olcek_hesapla(params, "cap_j")
-    s_cap_k = _ui_olcek_hesapla(params, "cap_k")
-    s_cap_l = _ui_olcek_hesapla(params, "cap_l")
-    s_cap_m = _ui_olcek_hesapla(params, "cap_m")
+    enf = [float(c) for c in tez["enflasyon_carpanlari"]]
 
-    Cap_j = {(j, b): float(tez["Cap_j_base"][b]) * s_cap_j for j in J for b in range(2)}
-    Cap_k = {(k, b): float(tez["Cap_k_base"][b]) * s_cap_k for k in K for b in range(2)}
-    Cap_l = {l: float(tez["Cap_l_base"]) * s_cap_l for l in L}
-    Cap_m = {(m, b): float(tez["Cap_m_base"][b]) * s_cap_m for m in M for b in range(2)}
+    def _param_baz_al(anahtarlar: Sequence[str], varsayilan: float) -> float:
+        for anahtar in anahtarlar:
+            if anahtar in params and params[anahtar] is not None:
+                return max(0.0, float(params[anahtar]))
+        return float(varsayilan)
 
-    # Yıllık eşdeğer sabit tesis maliyetleri (baz -> 1. yıldan itibaren 5 yıl enflasyonlu)
-    s_fj = _ui_olcek_hesapla(params, "fj")
-    s_fk = _ui_olcek_hesapla(params, "fk")
-    s_fl = _ui_olcek_hesapla(params, "fl")
-    s_fm = _ui_olcek_hesapla(params, "fm")
+    # Kapasiteler (Wang vd. 2023, Yin vd. 2025, Wang vd. 2024; L ve M kullanıcı girişi ton -> kg)
+    cap_j_val = _param_baz_al(("cap_j",), float(tez["Cap_j_base"][0]))
+    cap_k_val = _param_baz_al(("cap_k",), float(tez["Cap_k_base"][0]))
+    cap_l_ton = _param_baz_al(("cap_l",), float(tez["Cap_l_base"]) / 1000.0)
+    cap_m_ton = _param_baz_al(("cap_m",), float(tez["Cap_m_base"][0]) / 1000.0)
 
-    f = {(j, t): float(tez["f_t"][t]) * s_fj for j in J for t in T}
-    fk = {(k, t): float(tez["fk_t"][t]) * s_fk for k in K for t in T}
-    fl = {(l, t): float(tez["fl_t"][t]) * s_fl for l in L for t in T}
-    fm = {(m, t): float(tez["fm_t"][t]) * s_fm for m in M for t in T}
+    Cap_j = {(j, b): cap_j_val for j in J for b in range(2)}
+    Cap_k = {(k, b): cap_k_val for k in K for b in range(2)}
+    Cap_l = {l: cap_l_ton * 1000.0 for l in L}
+    Cap_m = {(m, b): cap_m_ton * 1000.0 for m in M for b in range(2)}
 
-    s_ct1 = _ui_olcek_hesapla(params, "c3_tasima")
-    s_ct2 = _ui_olcek_hesapla(params, "c4_tasima")
-    s_ck0 = _ui_olcek_hesapla(params, "c1_binek")
-    s_ck1 = _ui_olcek_hesapla(params, "c1_agir")
+    # Yıllık eşdeğer sabit tesis maliyetleri (1. yıl baz -> 1. yıldan itibaren bileşik enflasyonlu)
+    fj_baz = _param_baz_al(("fj",), _UI_VARSAYILAN_REFERANS["fj"])
+    fk_baz = _param_baz_al(("fk",), _UI_VARSAYILAN_REFERANS["fk"])
+    fl_baz = _param_baz_al(("fl",), _UI_VARSAYILAN_REFERANS["fl"])
+    fm_baz = _param_baz_al(("fm",), _UI_VARSAYILAN_REFERANS["fm"])
+
+    f = {(j, t): round(fj_baz * enf[t], 4) for j in J for t in T}
+    fk = {(k, t): round(fk_baz * enf[t], 4) for k in K for t in T}
+    fl = {(l, t): round(fl_baz * enf[t], 4) for l in L for t in T}
+    fm = {(m, t): round(fm_baz * enf[t], 4) for m in M for t in T}
+
+    # Birim işlem ve taşıma maliyetleri (kullanıcı girdisi veya literatür baz -> 1. yıldan bileşik enflasyonlu)
+    cj_baz = _param_baz_al(("cj_toplama", "CJ", "cj"), _UI_VARSAYILAN_REFERANS["cj_toplama"])
+    ck0_baz = _param_baz_al(("c1_binek", "ck_binek", "CK_binek"), _UI_VARSAYILAN_REFERANS["c1_binek"])
+    ck1_baz = _param_baz_al(("c1_agir", "ck_agir", "CK_agir"), _UI_VARSAYILAN_REFERANS["c1_agir"])
+    cl1_baz = _param_baz_al(("cl1_yeniden_kullanim", "CL1", "cl1"), _UI_VARSAYILAN_REFERANS["cl1_yeniden_kullanim"])
+    cl2_baz = _param_baz_al(("cl2_yeniden_imalat", "CL2", "cl2"), _UI_VARSAYILAN_REFERANS["cl2_yeniden_imalat"])
+    cl3_baz = _param_baz_al(("cl3_dogrudan", "CL3", "cl3"), _UI_VARSAYILAN_REFERANS["cl3_dogrudan"])
+    rec0_baz = _param_baz_al(("rec_binek", "REC_binek"), _UI_VARSAYILAN_REFERANS["rec_binek"])
+    rec1_baz = _param_baz_al(("rec_agir", "REC_agir"), _UI_VARSAYILAN_REFERANS["rec_agir"])
+    ct1_baz = _param_baz_al(("c3_tasima", "ct1_tasima", "CT1"), _UI_VARSAYILAN_REFERANS["c3_tasima"])
+    ct2_baz = _param_baz_al(("c4_tasima", "ct2_tasima", "CT2"), _UI_VARSAYILAN_REFERANS["c4_tasima"])
     s_cb = _ui_olcek_hesapla(params, "c5_bertaraf")
     hucre_bazli_cc = bool(params.get("hucre_bazli_cc", False))
 
     CJ = [
-        [float(tez["CJ"][b][t]) * ((H[b] / 96.0) if hucre_bazli_cc else 1.0) for t in T]
+        [round(cj_baz * enf[t], 4) * ((H[b] / 96.0) if hucre_bazli_cc else 1.0) for t in T]
         for b in range(2)
     ]
     CK = [
-        [float(tez["CK"][0][t]) * s_ck0 for t in T],
-        [float(tez["CK"][1][t]) * s_ck1 for t in T],
+        [round(ck0_baz * enf[t], 4) for t in T],
+        [round(ck1_baz * enf[t], 4) for t in T],
     ]
-    CL1 = [[float(tez["CL1"][b][t]) for t in T] for b in range(2)]
-    CL2 = [[float(tez["CL2"][b][t]) for t in T] for b in range(2)]
-    CL3 = [[float(tez["CL3"][b][t]) for t in T] for b in range(2)]
-    REC = [[float(tez["REC"][b][t]) for t in T] for b in range(2)]
-    CT1 = [[float(tez["CT1"][b][t]) * s_ct1 for t in T] for b in range(2)]
-    CT2 = [[float(tez["CT2"][b][t]) * s_ct2 for t in T] for b in range(2)]
+    CL1 = [[round(cl1_baz * enf[t], 4) for t in T] for _ in range(2)]
+    CL2 = [[round(cl2_baz * enf[t], 4) for t in T] for _ in range(2)]
+    CL3 = [[round(cl3_baz * enf[t], 4) for t in T] for _ in range(2)]
+    REC = [
+        [round(rec0_baz * enf[t], 4) for t in T],
+        [round(rec1_baz * enf[t], 4) for t in T],
+    ]
+    CT1 = [[round(ct1_baz * enf[t], 4) for t in T] for _ in range(2)]
+    CT2 = [[round(ct2_baz * enf[t], 4) for t in T] for _ in range(2)]
     CS1 = [[float(tez["CS1"][b][t]) for t in T] for b in range(2)]
     CS2 = [[float(tez["CS2"][b][t]) for t in T] for b in range(2)]
     CB = [[float(tez["CB"][b][t]) * s_cb for t in T] for b in range(2)]

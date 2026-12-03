@@ -58,12 +58,12 @@ plt.rcParams.update({
 
 
 def _para_kisalt(deger, _pos=None):
-    """Grafik eksenleri ve çubuk etiketleri için okunaklı para birimi kısaltması ($1.25M, $450K)."""
+    """Grafik eksenleri ve çubuk etiketleri için okunaklı para birimi kısaltması ($1.2M, $450K)."""
     v = float(deger)
     isaret = "-" if v < 0 else ""
     av = abs(v)
     if av >= 1_000_000:
-        return f"{isaret}${av / 1_000_000:.2f}M"
+        return f"{isaret}${av / 1_000_000:.1f}M"
     if av >= 1_000:
         return f"{isaret}${av / 1_000:.0f}K"
     return f"{isaret}${av:,.0f}"
@@ -1993,39 +1993,39 @@ def show_module2():
         R3 = round(100.0 - (R1 + R2), 2)
         c5.metric("Bertaraf Oranı R3 (%)", f"%{R3}", delta="Otomatik", delta_color="off")
 
-    with st.expander("B. Tesis Kapasiteleri (Tablo 5.4) ve Sabit İnşa Maliyetleri (Baz Değer)", expanded=False):
+    with st.expander("B. Tesis Kapasiteleri ve Sabit İnşa Maliyetleri (1. Yıl Baz Değerleri)", expanded=False):
         k1, k2, k3, k4 = st.columns(4)
         cap_j = k1.number_input(
-            "Toplama Kapasitesi (Adet)",
+            "Toplama Kapasitesi (Adet/Yıl)",
             min_value=0,
             max_value=None,
-            value=1750,
-            step=50,
-            help="Meraj vd. (2024): 1.500 – 2.000 adet batarya/yıl",
+            value=500000,
+            step=10000,
+            help="Wang vd. (2023) — Journal of Environmental Management, Tablo 5: 500.000 adet/yıl",
         )
         cap_k = k2.number_input(
-            "İşleme Kapasitesi (Adet)",
+            "İşleme Kapasitesi (Adet/Yıl)",
             min_value=0,
             max_value=None,
-            value=600,
-            step=25,
-            help="Meraj vd. (2024): 500 – 700 adet batarya/yıl",
+            value=1080000,
+            step=10000,
+            help="Wang vd. (2023) — Journal of Environmental Management, Tablo 5: 1.080.000 adet/yıl (toplama kapasitesinden büyük)",
         )
         cap_l = k3.number_input(
-            "İkinci Ömür Kapasitesi (Ton)",
+            "İkinci Ömür Kapasitesi (Ton/Yıl)",
             min_value=0,
             max_value=None,
-            value=450,
+            value=525,
             step=25,
-            help="Yin vd. (2025): 350 – 525 ton/yıl",
+            help="Yin vd. (2025): 525 ton/yıl (model içinde 525.000 kg olarak işlenir)",
         )
         cap_m = k4.number_input(
-            "Geri Dönüşüm Kapasitesi (Ton)",
+            "Geri Dönüşüm Kapasitesi (Ton/Yıl)",
             min_value=0,
             max_value=None,
             value=1000,
             step=50,
-            help="Wang vd. (2024): 1.000 ton/yıl",
+            help="Wang vd. (2024): 1.000 ton/yıl (model içinde 1.000.000 kg olarak işlenir)",
         )
 
         m1, m2, m3, m4 = st.columns(4)
@@ -2042,19 +2042,110 @@ def show_module2():
             + ", ".join(f"Yıl {i+1}: {c:.4f}x" for i, c in enumerate(enf_carpanlar))
         )
 
-    with st.expander("C. Birim Taşıma, İşlem Maliyetleri ve Satış Fiyatları", expanded=False):
-        t1, t2, t3, t4, t5 = st.columns(5)
-        c3_tasima = t1.number_input("Batarya Taşıma C3", min_value=0.0, max_value=None, value=8.0, step=0.5)
-        c4_tasima = t2.number_input("Hücre Taşıma C4", min_value=0.0, max_value=None, value=0.08, step=0.01)
-        c1_binek = t3.number_input("İşleme Binek C1", min_value=0.0, max_value=None, value=350.0, step=50.0)
-        c1_agir = t4.number_input("İşleme Ağır C1", min_value=0.0, max_value=None, value=3200.0, step=100.0)
-        c5_bertaraf = t5.number_input("Bertaraf C5", min_value=0.0, max_value=None, value=5.0, step=1.0)
+    with st.expander("C. Birim İşlem, Taşıma Maliyetleri ve Satış Fiyatları", expanded=False):
+        st.markdown("**Toplama, İşleme ve Taşıma Birim Maliyetleri**")
+        r1c1, r1c2, r1c3, r1c4, r1c5 = st.columns(5)
+        cj_toplama = r1c1.number_input(
+            "Toplama İşlem CJ ($/hücre)",
+            min_value=0.0,
+            max_value=None,
+            value=8.30,
+            step=0.10,
+            format="%.2f",
+            help="Wang vd. (2020): 8.30 $/hücre",
+        )
+        c1_binek = r1c2.number_input(
+            "İşleme Binek CK ($/batarya)",
+            min_value=0.0,
+            max_value=None,
+            value=350.0,
+            step=10.0,
+            format="%.1f",
+            help="Wang vd. (2020): 350.0 $/batarya",
+        )
+        c1_agir = r1c3.number_input(
+            "İşleme Ağır Vasıta CK ($/batarya)",
+            min_value=0.0,
+            max_value=None,
+            value=3200.0,
+            step=100.0,
+            format="%.1f",
+            help="Wang vd. (2020): 3200.0 $/batarya",
+        )
+        c3_tasima = r1c4.number_input(
+            "Batarya Taşıma CT1 ($/km)",
+            min_value=0.0,
+            max_value=None,
+            value=8.0,
+            step=0.5,
+            format="%.2f",
+            help="Wang vd. (2020): 8.0 $/km",
+        )
+        c4_tasima = r1c5.number_input(
+            "Hücre Taşıma CT2 ($/km)",
+            min_value=0.0,
+            max_value=None,
+            value=0.08,
+            step=0.01,
+            format="%.2f",
+            help="Wang vd. (2020): 0.08 $/km",
+        )
 
-        g1, g2, g3, g4 = st.columns(4)
-        rev_kobalt = g1.number_input("Kobalt ($/kg)", min_value=0.0, max_value=None, value=50.0, step=5.0)
-        rev_lityum = g2.number_input("Lityum ($/kg)", min_value=0.0, max_value=None, value=1.5, step=0.2)
-        rev_nikel = g3.number_input("Nikel ($/kg)", min_value=0.0, max_value=None, value=12.0, step=1.0)
-        hucre_bazli_cc = g4.checkbox("Hücre Bazlı Toplama Maliyeti", value=False)
+        st.markdown("**İkinci Ömür ve Geri Dönüşüm Birim İşlem Maliyetleri**")
+        r2c1, r2c2, r2c3, r2c4, r2c5 = st.columns(5)
+        cl1_yeniden_kullanim = r2c1.number_input(
+            "Farklı Amaçla Kullanım CL1 ($/hücre)",
+            min_value=0.0,
+            max_value=None,
+            value=62.30,
+            step=1.0,
+            format="%.2f",
+            help="Han vd. (2025): 62.30 $/hücre",
+        )
+        cl2_yeniden_imalat = r2c2.number_input(
+            "Yeniden İmalat CL2 ($/hücre)",
+            min_value=0.0,
+            max_value=None,
+            value=20.50,
+            step=0.50,
+            format="%.2f",
+            help="Wang vd. (2020): 20.50 $/hücre",
+        )
+        cl3_dogrudan = r2c3.number_input(
+            "Doğrudan Yeniden Kullanım CL3 ($/hücre)",
+            min_value=0.0,
+            max_value=None,
+            value=0.20,
+            step=0.05,
+            format="%.2f",
+            help="Li vd. (2018): 0.20 $/hücre",
+        )
+        rec_binek = r2c4.number_input(
+            "Geri Dönüşüm Binek REC ($/kg)",
+            min_value=0.0,
+            max_value=None,
+            value=5.085,
+            step=0.10,
+            format="%.3f",
+            help="Han vd. (2025): 5.085 $/kg",
+        )
+        rec_agir = r2c5.number_input(
+            "Geri Dönüşüm Ağır Vasıta REC ($/kg)",
+            min_value=0.0,
+            max_value=None,
+            value=450.0,
+            step=10.0,
+            format="%.1f",
+            help="Han vd. (2025): 450.0 $/kg",
+        )
+
+        st.markdown("**Bertaraf Maliyeti ve Hammadde Satış Fiyatları**")
+        g1, g2, g3, g4, g5 = st.columns(5)
+        c5_bertaraf = g1.number_input("Bertaraf CB ($/hücre)", min_value=0.0, max_value=None, value=5.0, step=1.0)
+        rev_kobalt = g2.number_input("Kobalt ($/kg)", min_value=0.0, max_value=None, value=50.0, step=5.0)
+        rev_lityum = g3.number_input("Lityum ($/kg)", min_value=0.0, max_value=None, value=1.5, step=0.2)
+        rev_nikel = g4.number_input("Nikel ($/kg)", min_value=0.0, max_value=None, value=12.0, step=1.0)
+        hucre_bazli_cc = g5.checkbox("Hücre Bazlı Toplama Maliyeti", value=False)
 
     with st.expander("D. Aday Tesis Lokasyon Kümeleri (J, K, L, M)", expanded=False):
         tum_iller = sorted(list(IL_KOORDINATLARI.keys()))
@@ -2074,8 +2165,14 @@ def show_module2():
                         'R1': R1, 'R2': R2, 'R3': R3,
                         'cap_j': cap_j, 'cap_k': cap_k, 'cap_l': cap_l, 'cap_m': cap_m,
                         'fj': fj, 'fk': fk, 'fl': fl, 'fm': fm,
+                        'cj_toplama': cj_toplama,
+                        'c1_binek': c1_binek, 'c1_agir': c1_agir,
+                        'cl1_yeniden_kullanim': cl1_yeniden_kullanim,
+                        'cl2_yeniden_imalat': cl2_yeniden_imalat,
+                        'cl3_dogrudan': cl3_dogrudan,
+                        'rec_binek': rec_binek, 'rec_agir': rec_agir,
                         'c3_tasima': c3_tasima, 'c4_tasima': c4_tasima,
-                        'c1_binek': c1_binek, 'c1_agir': c1_agir, 'c5_bertaraf': c5_bertaraf,
+                        'c5_bertaraf': c5_bertaraf,
                         'rev_kobalt': rev_kobalt, 'rev_lityum': rev_lityum, 'rev_nikel': rev_nikel,
                         'hucre_bazli_cc': hucre_bazli_cc,
                         'aday_J': aday_J, 'aday_K': aday_K, 'aday_L': aday_L, 'aday_M': aday_M,
@@ -2266,8 +2363,8 @@ def show_module2():
                         ax_comp.set_xticklabels(donem_etiketler, fontsize=8.5, fontweight="bold", color="#1E293B")
                         ax_comp.set_ylabel("Tutar ($)", fontsize=8.8, color="#334155")
                         ax_comp.set_title(
-                            f"5 Dönem Finansal Performans ({aktif_sen_ad} — 1. Yıldan Enflasyonlu)",
-                            fontsize=9.8,
+                            f"5 Dönem Gelir, Maliyet ve Net Kâr Karşılaştırması ({aktif_sen_ad})",
+                            fontsize=9.6,
                             fontweight="bold",
                             pad=10,
                             color="#1E293B",
