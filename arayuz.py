@@ -1987,7 +1987,7 @@ def show_module2():
     with st.expander("A. Talep, Geri Toplama ve Batarya Kalite (SoH) Oranları", expanded=True):
         c1, c2, c3, c4, c5 = st.columns(5)
         gamma = c1.slider("Geri Toplama Oranı γ (%)", 5, 100, 40, 5)
-        binek_payi = c2.slider("Binek Araç Payı (%)", 50, 99, 95, 1)
+        binek_payi = c2.slider("Binek Araç Payı (%)", 50, 100, 99, 1)
         R1 = c3.number_input("Geri Dönüşüm Oranı R1 (%)", min_value=0.0, max_value=100.0, value=62.0, step=1.0)
         R2 = c4.number_input("İkinci Ömür Oranı R2 (%)", min_value=0.0, max_value=100.0, value=15.0, step=1.0)
         R3 = round(100.0 - (R1 + R2), 2)
