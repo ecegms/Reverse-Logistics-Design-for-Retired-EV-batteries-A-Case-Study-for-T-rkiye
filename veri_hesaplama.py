@@ -688,7 +688,7 @@ def enflasyon_carpanlari_hesapla(
 ) -> List[float]:
     """
     5 dönemlik bileşik enflasyon çarpanlarını hesaplar.
-    ilk_yil_baz=False: 1. yıldan itibaren %29.6 enflasyon uygulanır:
+    ilk_yil_baz=True: 1. yıldan itibaren %29.6 enflasyon uygulanır:
       Yıl 1: 1.2960, Yıl 2: 1.5811, Yıl 3: 1.8657, Yıl 4: 2.1456, Yıl 5: 2.4031
     """
     carpanlar: List[float] = []
@@ -735,7 +735,7 @@ def _tez_varsayilan_parametreler() -> Dict[str, Any]:
     Baz maliyet ve gelir kalemleri 1. yıldan itibaren [0.296, 0.22, 0.18, 0.15, 0.12]
     enflasyon serisinin kümülatif çarpanlarıyla 1..5. yıllara yansıtılır.
     """
-    enf = enflasyon_carpanlari_hesapla(YILLIK_ENFLASYON_ORANLARI, ilk_yil_baz=False)
+    enf = enflasyon_carpanlari_hesapla(YILLIK_ENFLASYON_ORANLARI, ilk_yil_baz=True)
 
     def _seri(baz_deger: float) -> List[float]:
         return [round(baz_deger * c, 4) for c in enf]
