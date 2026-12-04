@@ -2034,7 +2034,7 @@ def show_module2():
         fl = m3.number_input("İkinci Ömür İnşa ($)", min_value=0, max_value=None, value=130000, step=5000)
         fm = m4.number_input("Geri Dönüşüm İnşa ($)", min_value=0, max_value=None, value=90000, step=5000)
 
-        enf_carpanlar = enflasyon_carpanlari_hesapla(YILLIK_ENFLASYON_ORANLARI, ilk_yil_baz=False)
+        enf_carpanlar = enflasyon_carpanlari_hesapla(YILLIK_ENFLASYON_ORANLARI, ilk_yil_baz=True)
         st.caption(
             "Yıllık Enflasyon Oranları (1–5. Yıl): "
             "%29.6, %22.0, %18.0, %15.0, %12.0  |  "
