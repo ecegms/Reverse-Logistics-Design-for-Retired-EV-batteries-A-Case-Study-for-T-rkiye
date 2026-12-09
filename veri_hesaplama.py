@@ -1854,9 +1854,10 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
                 terimler_cap_k = [(W1[(j, k, b, t)], 1.0) for j in J]
                 terimler_cap_k.append((x2[(k, t)], -Cap_k[(k, b)]))
                 if t == 0:
-                    kurucu.kisit_ekle(terimler_cap_k, ub=-I2_0[(k, b)])
+                    kurucu.kisit_ekle(terimler_cap_k, ub=-I2_0[(k, b)] - (I3_0[(k, b)] / H[b]))
                 else:
                     terimler_cap_k.append((I2[(k, b, t - 1)], 1.0))
+                    terimler_cap_k.append((I3[(k, b, t - 1)], 1.0 / H[b]))
                     kurucu.kisit_ekle(terimler_cap_k, ub=0.0)
 
                 terimler_i3 = [
