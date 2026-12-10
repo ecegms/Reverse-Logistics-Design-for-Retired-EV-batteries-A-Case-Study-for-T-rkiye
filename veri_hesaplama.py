@@ -1294,6 +1294,176 @@ class _LineerModelKurucu:
             "uyari_mesaji": f"Çözücü uygun bir çözüm üretemedi: {res.message}",
         }
 
+    def coz_gurobi(
+        self,
+        time_limit: float = 60.0,
+        mip_rel_gap: float = 1e-4,
+    ) -> Dict[str, Any]:
+        import gurobipy as gp
+        from gurobipy import GRB
+
+        eff_limit = max(1.0, float(time_limit))
+        env = gp.Env(empty=True)
+        env.setParam("OutputFlag", 0)
+        env.start()
+
+        model = None
+        try:
+            model = gp.Model("EV_5_Donem_MILP", env=env)
+            model.Params.TimeLimit = eff_limit
+            model.Params.MIPGap = float(mip_rel_gap)
+            model.ModelSense = GRB.MAXIMIZE
+
+            n_var = len(self.adlar)
+            gp_vars = []
+            for idx in range(n_var):
+                lb_raw = self.lb[idx]
+                ub_raw = self.ub[idx]
+                lb_v = -GRB.INFINITY if (math.isinf(lb_raw) and lb_raw < 0) else (
+                    GRB.INFINITY if math.isinf(lb_raw) else float(lb_raw)
+                )
+                ub_v = GRB.INFINITY if (math.isinf(ub_raw) and ub_raw > 0) else (
+                    -GRB.INFINITY if math.isinf(ub_raw) else float(ub_raw)
+                )
+                if self.binary[idx]:
+                    vtype = GRB.BINARY
+                elif self.integer[idx]:
+                    vtype = GRB.INTEGER
+                else:
+                    vtype = GRB.CONTINUOUS
+                gp_vars.append(
+                    model.addVar(
+                        lb=lb_v,
+                        ub=ub_v,
+                        obj=float(self.obj[idx]),
+                        vtype=vtype,
+                        name=self.adlar[idx],
+                    )
+                )
+
+            satirlar: Dict[int, List[Tuple[int, float]]] = {}
+            for r, c, val in zip(self._satir_idx, self._sutun_idx, self._degerler):
+                satirlar.setdefault(r, []).append((c, val))
+
+            for r in range(self._kisit_sayisi):
+                terimler_r = satirlar.get(r, [])
+                expr = gp.LinExpr(
+                    [float(val) for _, val in terimler_r],
+                    [gp_vars[c] for c, _ in terimler_r],
+                )
+                lb_r = self._kisit_lb[r]
+                ub_r = self._kisit_ub[r]
+                if not math.isinf(lb_r) and not math.isinf(ub_r) and abs(lb_r - ub_r) <= 1e-12:
+                    model.addLConstr(expr, GRB.EQUAL, float(lb_r), name=f"C_eq_{r}")
+                else:
+                    if not math.isinf(lb_r):
+                        model.addLConstr(expr, GRB.GREATER_EQUAL, float(lb_r), name=f"C_ge_{r}")
+                    if not math.isinf(ub_r):
+                        model.addLConstr(expr, GRB.LESS_EQUAL, float(ub_r), name=f"C_le_{r}")
+
+            baslangic = time.perf_counter()
+            model.optimize()
+            cpu_suresi = round(max(0.0, float(time.perf_counter() - baslangic)), 4)
+
+            status = model.Status
+            sol_count = int(getattr(model, "SolCount", 0))
+            gap_yuzde: Optional[float] = None
+            if sol_count > 0:
+                try:
+                    raw_gap = float(model.MIPGap)
+                    if math.isfinite(raw_gap) and raw_gap < 1e20:
+                        gap_yuzde = round(raw_gap * 100.0, 4)
+                except Exception:
+                    gap_yuzde = None
+
+            if status == GRB.OPTIMAL:
+                x_arr = np.array([float(v.X) for v in gp_vars], dtype=float)
+                return {
+                    "durum": "Optimal",
+                    "uygun_cozum_bulundu": True,
+                    "sure_doldu": False,
+                    "x_vec": x_arr,
+                    "amac_degeri": float(model.ObjVal),
+                    "optimality_gap_yuzde": 0.0 if gap_yuzde is None else gap_yuzde,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": None,
+                }
+
+            if status == GRB.TIME_LIMIT:
+                if sol_count > 0:
+                    x_arr = np.array([float(v.X) for v in gp_vars], dtype=float)
+                    return {
+                        "durum": "Süre Limiti (Uygun Çözüm)",
+                        "uygun_cozum_bulundu": True,
+                        "sure_doldu": True,
+                        "x_vec": x_arr,
+                        "amac_degeri": float(model.ObjVal),
+                        "optimality_gap_yuzde": gap_yuzde,
+                        "cpu_suresi_sn": cpu_suresi,
+                        "uyari_mesaji": (
+                            f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu. "
+                            "O ana kadar bulunan en iyi uygun (incumbent) çözüm gösterilmektedir."
+                        ),
+                    }
+                return {
+                    "durum": "Süre Limiti (Uygun Çözüm Bulunamadı)",
+                    "uygun_cozum_bulundu": False,
+                    "sure_doldu": True,
+                    "x_vec": None,
+                    "amac_degeri": 0.0,
+                    "optimality_gap_yuzde": None,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": (
+                        f"Maksimum CPU süresi ({eff_limit:.0f} sn) doldu ancak bu süre içinde uygun (feasible) "
+                        "bir çözüm bulunamadı. Lütfen Max CPU Time değerini artırıp tekrar deneyin."
+                    ),
+                }
+
+            if status == GRB.INFEASIBLE:
+                return {
+                    "durum": "Infeasible",
+                    "uygun_cozum_bulundu": False,
+                    "sure_doldu": False,
+                    "x_vec": None,
+                    "amac_degeri": 0.0,
+                    "optimality_gap_yuzde": None,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": "Verilen kısıtlar ve kapasiteler altında uygun (feasible) çözüm bulunamadı (Infeasible).",
+                }
+
+            if status == GRB.UNBOUNDED:
+                return {
+                    "durum": "Unbounded",
+                    "uygun_cozum_bulundu": False,
+                    "sure_doldu": False,
+                    "x_vec": None,
+                    "amac_degeri": 0.0,
+                    "optimality_gap_yuzde": None,
+                    "cpu_suresi_sn": cpu_suresi,
+                    "uyari_mesaji": "Model amaç fonksiyonu sınırsız (Unbounded).",
+                }
+
+            return {
+                "durum": f"Çözüm Bulunamadı (Gurobi Status={status})",
+                "uygun_cozum_bulundu": False,
+                "sure_doldu": False,
+                "x_vec": None,
+                "amac_degeri": 0.0,
+                "optimality_gap_yuzde": None,
+                "cpu_suresi_sn": cpu_suresi,
+                "uyari_mesaji": f"Gurobi çözücüsü uygun bir çözüm üretemedi (Status={status}).",
+            }
+        finally:
+            if model is not None:
+                try:
+                    model.dispose()
+                except Exception:
+                    pass
+            try:
+                env.dispose()
+            except Exception:
+                pass
+
     def coz_pulp(self, time_limit: float = 60.0) -> Dict[str, Any]:
         import pulp
 
@@ -1962,13 +2132,24 @@ def milp_5_donem_coz(params: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             cozum_bilgi = kurucu.coz_scipy(time_limit=time_limit)
             cozucu_adi = "SciPy HiGHS (Yedek)"
-    else:
+    elif tercih == "scipy":
         try:
             cozum_bilgi = kurucu.coz_scipy(time_limit=time_limit)
             cozucu_adi = "SciPy HiGHS"
         except Exception:
             cozum_bilgi = kurucu.coz_pulp(time_limit=time_limit)
             cozucu_adi = "PuLP CBC (Yedek)"
+    else:
+        try:
+            cozum_bilgi = kurucu.coz_gurobi(time_limit=time_limit)
+            cozucu_adi = "Gurobi"
+        except Exception:
+            try:
+                cozum_bilgi = kurucu.coz_scipy(time_limit=time_limit)
+                cozucu_adi = "SciPy HiGHS (Yedek)"
+            except Exception:
+                cozum_bilgi = kurucu.coz_pulp(time_limit=time_limit)
+                cozucu_adi = "PuLP CBC (Yedek)"
 
     olculen_cozum_suresi = max(0.0, float(time.perf_counter() - cozum_baslangic))
     durum = str(cozum_bilgi.get("durum", "Hata"))
