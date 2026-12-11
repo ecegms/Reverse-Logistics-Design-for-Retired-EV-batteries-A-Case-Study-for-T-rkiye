@@ -6,10 +6,6 @@ scikit-learn
 numpy
 matplotlib
 openpyxl
+scipy
 pulp>=2.9.0
-streamlit-folium
-scikit-learn
-pandas
-numpy
-matplotlib
-folium
+gurobipy
