@@ -1305,6 +1305,25 @@ class _LineerModelKurucu:
         eff_limit = max(1.0, float(time_limit))
         env = gp.Env(empty=True)
         env.setParam("OutputFlag", 0)
+
+        wls_id = os.environ.get("GRB_WLSACCESSID")
+        wls_secret = os.environ.get("GRB_WLSSECRET")
+        lic_id = os.environ.get("GRB_LICENSEID")
+
+        if not (wls_id and wls_secret and lic_id):
+            try:
+                import streamlit as st
+                wls_id = wls_id or st.secrets.get("GRB_WLSACCESSID")
+                wls_secret = wls_secret or st.secrets.get("GRB_WLSSECRET")
+                lic_id = lic_id or st.secrets.get("GRB_LICENSEID")
+            except Exception:
+                pass
+
+        if wls_id and wls_secret and lic_id:
+            env.setParam("WLSAccessID", str(wls_id).strip())
+            env.setParam("WLSSecret", str(wls_secret).strip())
+            env.setParam("LicenseID", int(str(lic_id).strip()))
+
         env.start()
 
         model = None
